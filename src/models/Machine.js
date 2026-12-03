@@ -19,7 +19,7 @@ const Machine = sequelize.define(
       allowNull: false,
     },
     type: {
-      type: DataTypes.ENUM('Roughing', 'CNC', 'VMC', 'Heat Treatment', 'Coating', 'Marking', 'Other'),
+      type: DataTypes.ENUM('Rusting', 'Roughing', 'CNC', 'VMC', 'Heat Treatment', 'Coating', 'Marking', 'Other'),
       allowNull: false,
     },
     capacity: {

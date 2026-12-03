@@ -10,6 +10,12 @@ const {
   MACHINE_OPERATOR_PERMISSION_CODES,
   MARKING_DISPATCH_PERMISSION_CODES,
   ACCOUNTANT_PERMISSION_CODES,
+  HEAT_TREAT_OPERATOR_PERMISSION_CODES,
+  RUSTING_OPERATOR_PERMISSION_CODES,
+  CNC_OPERATOR_PERMISSION_CODES,
+  VMC_OPERATOR_PERMISSION_CODES,
+  COATING_OPERATOR_PERMISSION_CODES,
+  DISPATCH_OPERATOR_PERMISSION_CODES,
 } = require('../constants/systemPermissions');
 const { invalidateAllPermissionCache } = require('../services/authorization.service');
 
@@ -103,7 +109,7 @@ module.exports = {
         {
           role_code: 'ADMIN',
           name: 'Admin',
-          description: 'Full access across all CNC & VMC ERP modules',
+          description: 'Full access across all CNC & VMC ERP modules (including Final Inspection & Marking)',
           permissionIds: allPermissionIds,
         },
         {
@@ -121,25 +127,25 @@ module.exports = {
         {
           role_code: 'QC_INSPECTOR',
           name: 'QC Inspector / Lead',
-          description: 'RM QC, CNC QC, VMC QC, and Final Inspection Sign-Off',
+          description: 'RM QC, CNC QC, and VMC QC Gate Inspections',
           permissionIds: idsFor(QC_INSPECTOR_PERMISSION_CODES),
         },
         {
           role_code: 'PRODUCTION_COORDINATOR',
           name: 'Production Coordinator',
-          description: 'Heat Treatment, Roughing/CNC/VMC coordination & Coating vendor tracking',
+          description: 'Heat Treatment, Rusting/CNC/VMC coordination & Coating vendor tracking',
           permissionIds: idsFor(PRODUCTION_COORDINATOR_PERMISSION_CODES),
         },
         {
           role_code: 'MACHINE_OPERATOR',
           name: 'Machine Operator',
-          description: 'Roughing, CNC, and VMC floor production logging',
+          description: 'Rusting, CNC, and VMC floor production logging',
           permissionIds: idsFor(MACHINE_OPERATOR_PERMISSION_CODES),
         },
         {
           role_code: 'MARKING_DISPATCH',
           name: 'Marking & Dispatch',
-          description: 'Part marking traceability, packing list, delivery challan & gate pass',
+          description: 'Packing list, delivery challan, gate pass & dispatch execution',
           permissionIds: idsFor(MARKING_DISPATCH_PERMISSION_CODES),
         },
         {
@@ -147,6 +153,42 @@ module.exports = {
           name: 'Accountant',
           description: 'GST Tax Invoicing, customer payments, and profitability reports',
           permissionIds: idsFor(ACCOUNTANT_PERMISSION_CODES),
+        },
+        {
+          role_code: 'HEAT_TREAT_OPERATOR',
+          name: 'Heat Treatment Operator',
+          description: 'Updates 5 Heat Treatment sub-processes with live status & qty',
+          permissionIds: idsFor(HEAT_TREAT_OPERATOR_PERMISSION_CODES),
+        },
+        {
+          role_code: 'RUSTING_OPERATOR',
+          name: 'Rusting Operator',
+          description: 'Performs Rusting IN/OUT entries, Rusting QC inspection & hands over to CNC',
+          permissionIds: idsFor(RUSTING_OPERATOR_PERMISSION_CODES),
+        },
+        {
+          role_code: 'CNC_OPERATOR',
+          name: 'CNC Operator',
+          description: 'Runs CNC machining, performs CNC QC inspection & sends OK parts to VMC',
+          permissionIds: idsFor(CNC_OPERATOR_PERMISSION_CODES),
+        },
+        {
+          role_code: 'VMC_OPERATOR',
+          name: 'VMC Operator',
+          description: 'Runs VMC machining, performs VMC QC inspection & sends OK parts to Coating/Final QC',
+          permissionIds: idsFor(VMC_OPERATOR_PERMISSION_CODES),
+        },
+        {
+          role_code: 'COATING_OPERATOR',
+          name: 'Coating Operator',
+          description: 'Performs Coating IN/OUT entries, Coating QC inspection & sends OK parts to Admin Final Inspection',
+          permissionIds: idsFor(COATING_OPERATOR_PERMISSION_CODES),
+        },
+        {
+          role_code: 'DISPATCH_OPERATOR',
+          name: 'Dispatch Operator',
+          description: 'Views assigned dispatch jobs, prints dispatch docs & completes dispatch',
+          permissionIds: idsFor(DISPATCH_OPERATOR_PERMISSION_CODES),
         },
       ];
 

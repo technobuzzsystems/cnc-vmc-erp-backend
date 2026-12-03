@@ -1,10 +1,13 @@
 const { Op } = require('sequelize');
 const {
   RouteCard,
+  RouteCardHeatTreatment,
   RouteCardScrapLog,
   RawMaterialStock,
   Inquiry,
   Customer,
+  VendorMaster,
+  User,
   Machine,
   Invoice,
   Payment,
@@ -35,8 +38,16 @@ async function getAdminDashboardMetrics({ from_date, to_date, all = false } = {}
   ] = await Promise.all([
     RouteCard.findAll({
       where: dateFilter,
-      include: [{ model: Customer, as: 'customer', attributes: ['id', 'company_name'], required: false }],
-      order: [['id', 'DESC']],
+      include: [
+        { model: Customer, as: 'customer', attributes: ['id', 'company_name'], required: false },
+        { model: RouteCardHeatTreatment, as: 'heatTreatments', required: false },
+        { model: VendorMaster, as: 'heatTreatmentVendor', attributes: ['id', 'vendor_name'], required: false },
+        { model: User, as: 'dispatchOperator', attributes: ['id', 'full_name', 'username'], required: false },
+      ],
+      order: [
+        ['id', 'DESC'],
+        [{ model: RouteCardHeatTreatment, as: 'heatTreatments' }, 'step_order', 'ASC'],
+      ],
     }),
     Inquiry.count({ where: { status: { [Op.in]: ['Draft', 'Received', 'Estimated', 'Quoted', 'Revised'] } } }),
     Customer.count(),
@@ -84,6 +95,61 @@ async function getAdminDashboardMetrics({ from_date, to_date, all = false } = {}
     totalActualCost += Number(rc.actual_total_cost || 0);
   }
 
+  // Live Heat Treatment 5-Process Tracker for Admin Visibility
+  const heatTreatmentLive = allRouteCards
+    .filter(
+      (rc) =>
+        rc.heat_treatment_required &&
+        !['COMPLETED', 'SCRAPPED'].includes(rc.status) &&
+        (rc.current_stage === 'HEAT_TREATMENT' ||
+          ['IN_PROGRESS', 'OUT_SENT'].includes(rc.heat_treatment_status))
+    )
+    .map((rc) => {
+      const steps = (rc.heatTreatments || [])
+        .slice()
+        .sort((a, b) => a.step_order - b.step_order)
+        .map((s) => ({
+          id: s.id,
+          step_order: s.step_order,
+          process_name: s.process_name,
+          status: s.status,
+          qty: Number(s.qty || rc.heat_treatment_out_qty || rc.good_qty || rc.quantity || 0),
+          temperature_c: s.temperature_c,
+          actual_hardness: s.actual_hardness,
+          started_at: s.started_at,
+          completed_at: s.completed_at,
+        }));
+
+      const activeStep =
+        steps.find((s) => s.status === 'IN_PROGRESS') ||
+        steps.find((s) => s.status === 'PENDING') ||
+        steps[steps.length - 1] ||
+        null;
+      const completedStepsCount = steps.filter((s) => s.status === 'COMPLETED').length;
+
+      return {
+        route_card_id: rc.id,
+        route_card_no: rc.route_card_no,
+        part_name: rc.part_name,
+        customer_name: rc.customer?.company_name || rc.customer_name || '—',
+        current_stage: rc.current_stage,
+        quantity: rc.quantity,
+        good_qty: rc.good_qty,
+        out_qty: Number(rc.heat_treatment_out_qty || 0),
+        in_qty: Number(rc.heat_treatment_in_qty || 0),
+        mode: rc.heat_treatment_mode || 'IN_HOUSE',
+        party_name:
+          rc.heat_treatment_mode === 'VENDOR'
+            ? rc.heatTreatmentVendor?.vendor_name || 'Outsourced Vendor'
+            : rc.heat_treatment_department || 'In-House Furnace',
+        heat_treatment_status: rc.heat_treatment_status,
+        active_step: activeStep,
+        completed_steps_count: completedStepsCount,
+        total_steps_count: steps.length || 5,
+        steps,
+      };
+    });
+
   const lowRmStocks = rmStocks.filter(
     (s) => Number(s.quantity_available || 0) <= Number(s.min_stock_level || 0)
   );
@@ -106,6 +172,9 @@ async function getAdminDashboardMetrics({ from_date, to_date, all = false } = {}
       total_customers: totalCustomers,
       low_rm_stock_count: lowRmStocks.length,
       scrap_events_count: scrapCount,
+      final_inspection_queue: stageCounts.FINAL_INSPECTION || 0,
+      marking_queue: stageCounts.MARKING || 0,
+      dispatch_queue: stageCounts.DISPATCH_BILLING || 0,
     },
     financials: {
       total_invoiced: totalInvoiced,
@@ -124,6 +193,7 @@ async function getAdminDashboardMetrics({ from_date, to_date, all = false } = {}
       hasQcGate: s.hasQcGate,
       count: stageCounts[s.key] || 0,
     })),
+    heat_treatment_live: heatTreatmentLive,
     machines: {
       total: machines.length,
       active: machines.filter((m) => m.status === 'Active').length,
@@ -153,6 +223,7 @@ async function getAdminDashboardMetrics({ from_date, to_date, all = false } = {}
       due_date: rc.due_date,
       quantity: rc.quantity,
       good_qty: rc.good_qty,
+      dispatch_operator_name: rc.dispatchOperator?.full_name || null,
     })),
   };
 }

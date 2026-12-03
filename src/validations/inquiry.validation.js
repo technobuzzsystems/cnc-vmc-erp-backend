@@ -147,6 +147,7 @@ function validateEstimationInput(data) {
     'roughing_hours',
     'roughing_rate',
     'roughing_cost',
+    'rusting_cost',
     'cnc_hours',
     'cnc_rate',
     'cnc_cost',

@@ -1,15 +1,15 @@
 const ROUTE_CARD_STAGES = [
-  { key: 'QUOTE_PO', order: 1, label: 'Quote & Customer PO', shortLabel: 'Quote / PO', hasQcGate: false },
-  { key: 'RM_QC', order: 2, label: 'R.M. Issue + QC Gate', shortLabel: 'R.M. + QC', hasQcGate: true, qcGate: 'RM_QC', reworkTarget: 'RM_QC' },
-  { key: 'HEAT_TREATMENT', order: 3, label: 'Heat Treat (5 Sub-Processes)', shortLabel: 'Heat Treat', hasQcGate: false },
-  { key: 'ROUGHING', order: 4, label: 'Roughing', shortLabel: 'Roughing', hasQcGate: false },
-  { key: 'CNC_QC', order: 5, label: 'CNC + QC Gate', shortLabel: 'CNC + QC', hasQcGate: true, qcGate: 'CNC_QC', reworkTarget: 'CNC_QC' },
-  { key: 'VMC_QC', order: 6, label: 'VMC + QC Gate', shortLabel: 'VMC + QC', hasQcGate: true, qcGate: 'VMC_QC', reworkTarget: 'VMC_QC' },
-  { key: 'COATING', order: 7, label: 'Coating', shortLabel: 'Coating', hasQcGate: false },
-  { key: 'FINAL_INSPECTION', order: 8, label: 'Final Inspection', shortLabel: 'Final QC', hasQcGate: true, qcGate: 'FINAL_INSPECTION', reworkTarget: 'CNC_QC' },
-  { key: 'MARKING', order: 9, label: 'Marking', shortLabel: 'Marking', hasQcGate: false },
-  { key: 'DISPATCH_BILLING', order: 10, label: 'Dispatch & Billing', shortLabel: 'Dispatch', hasQcGate: false },
-  { key: 'COMPLETED', order: 11, label: 'Completed', shortLabel: 'Completed', hasQcGate: false },
+  { key: 'QUOTE_PO', order: 1, label: 'Quote & Customer PO', shortLabel: 'Quote / PO', hasQcGate: false, isOptional: false },
+  { key: 'RM_QC', order: 2, label: 'R.M. Issue + QC Gate', shortLabel: 'R.M. + QC', hasQcGate: true, qcGate: 'RM_QC', reworkTarget: 'RM_QC', isOptional: false },
+  { key: 'HEAT_TREATMENT', order: 3, label: 'Heat Treat (Optional • In/Out)', shortLabel: 'Heat Treat', hasQcGate: false, isOptional: true },
+  { key: 'RUSTING', order: 4, label: 'Rusting (Optional • In/Out)', shortLabel: 'Rusting', hasQcGate: false, isOptional: true },
+  { key: 'CNC_QC', order: 5, label: 'CNC + QC Gate', shortLabel: 'CNC + QC', hasQcGate: true, qcGate: 'CNC_QC', reworkTarget: 'CNC_QC', isOptional: false },
+  { key: 'VMC_QC', order: 6, label: 'VMC + QC Gate', shortLabel: 'VMC + QC', hasQcGate: true, qcGate: 'VMC_QC', reworkTarget: 'VMC_QC', isOptional: false },
+  { key: 'COATING', order: 7, label: 'Coating (Optional • In/Out)', shortLabel: 'Coating', hasQcGate: false, isOptional: true },
+  { key: 'FINAL_INSPECTION', order: 8, label: 'Final Inspection', shortLabel: 'Final QC', hasQcGate: true, qcGate: 'FINAL_INSPECTION', reworkTarget: 'CNC_QC', isOptional: false },
+  { key: 'MARKING', order: 9, label: 'Marking', shortLabel: 'Marking', hasQcGate: false, isOptional: false },
+  { key: 'DISPATCH_BILLING', order: 10, label: 'Dispatch & Billing', shortLabel: 'Dispatch', hasQcGate: false, isOptional: false },
+  { key: 'COMPLETED', order: 11, label: 'Completed', shortLabel: 'Completed', hasQcGate: false, isOptional: false },
 ];
 
 const STAGE_KEYS = ROUTE_CARD_STAGES.map((s) => s.key);
@@ -35,6 +35,15 @@ const HEAT_TREATMENT_SUBPROCESSES = [
   { step_order: 5, process_name: 'Stress Relieving', default_enabled: true },
 ];
 
+const RUSTING_TYPES = [
+  'Anti-Rust Oil Dip',
+  'De-Rusting / Pickling',
+  'Rust Preventive Treatment',
+  'Passivation',
+  'Shot Blasting / Rust Removal',
+  'None',
+];
+
 const COATING_TYPES = [
   'Black Oxide',
   'Zinc Plating',
@@ -56,7 +65,7 @@ const MARKING_TYPES = [
 ];
 
 const MACHINE_TYPES = [
-  'Roughing',
+  'Rusting',
   'CNC',
   'VMC',
   'Heat Treatment',
@@ -65,7 +74,7 @@ const MACHINE_TYPES = [
   'Other',
 ];
 
-const OPERATION_STAGES = ['ROUGHING', 'CNC_QC', 'VMC_QC'];
+const OPERATION_STAGES = ['CNC_QC', 'VMC_QC'];
 
 const ATTACHMENT_DOC_TYPES = [
   'CUSTOMER_PO',
@@ -73,6 +82,7 @@ const ATTACHMENT_DOC_TYPES = [
   'DRAWING_STEP',
   'RM_TEST_CERT',
   'HT_TEST_CERT',
+  'RUSTING_CHALLAN',
   'COATING_CHALLAN',
   'QC_REPORT',
   'FINAL_INSPECTION_CERT',
@@ -89,28 +99,39 @@ function getStageOrder(stageKey) {
   return meta ? meta.order : -1;
 }
 
-function getNextStage(currentStage, routeCard = {}) {
-  const idx = STAGE_KEYS.indexOf(currentStage);
-  if (idx === -1 || idx >= STAGE_KEYS.length - 1) return null;
-  let next = STAGE_KEYS[idx + 1];
+function isStageSkippedForCard(stageKey, routeCard = {}) {
+  if (stageKey === 'HEAT_TREATMENT') {
+    return routeCard.heat_treatment_required === false;
+  }
+  if (stageKey === 'RUSTING') {
+    return routeCard.rusting_required !== true;
+  }
+  if (stageKey === 'COATING') {
+    return routeCard.coating_required === false || !routeCard.coating_type || routeCard.coating_type === 'None';
+  }
+  return false;
+}
 
-  // Skip Heat Treatment if explicitly disabled on the route card
-  if (next === 'HEAT_TREATMENT' && routeCard.heat_treatment_required === false) {
-    next = 'ROUGHING';
+function getNextStage(currentStage, routeCard = {}) {
+  let idx = STAGE_KEYS.indexOf(currentStage);
+  if (idx === -1 || idx >= STAGE_KEYS.length - 1) return null;
+
+  while (idx < STAGE_KEYS.length - 1) {
+    idx += 1;
+    const candidate = STAGE_KEYS[idx];
+    if (!isStageSkippedForCard(candidate, routeCard)) {
+      return candidate;
+    }
   }
-  // Skip Coating if coating_type is 'None'
-  if (next === 'COATING' && (!routeCard.coating_type || routeCard.coating_type === 'None')) {
-    next = 'FINAL_INSPECTION';
-  }
-  return next;
+  return 'COMPLETED';
 }
 
 function getReworkStage(qcGate, requestedTarget) {
   const allowedTargets = {
     RM_QC: ['RM_QC'],
-    CNC_QC: ['CNC_QC', 'ROUGHING'],
+    CNC_QC: ['CNC_QC'],
     VMC_QC: ['VMC_QC', 'CNC_QC'],
-    FINAL_INSPECTION: ['CNC_QC', 'VMC_QC', 'COATING', 'ROUGHING'],
+    FINAL_INSPECTION: ['CNC_QC', 'VMC_QC', 'COATING', 'RUSTING'],
   };
 
   const validList = allowedTargets[qcGate] || [qcGate];
@@ -160,6 +181,7 @@ module.exports = {
   QC_DECISIONS,
   ROUTE_CARD_STATUSES,
   HEAT_TREATMENT_SUBPROCESSES,
+  RUSTING_TYPES,
   COATING_TYPES,
   MARKING_TYPES,
   MACHINE_TYPES,
@@ -167,6 +189,7 @@ module.exports = {
   ATTACHMENT_DOC_TYPES,
   getStageMeta,
   getStageOrder,
+  isStageSkippedForCard,
   getNextStage,
   getReworkStage,
   assertStageUnlocked,

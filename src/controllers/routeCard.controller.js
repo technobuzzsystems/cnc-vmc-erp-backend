@@ -17,8 +17,13 @@ exports.listScrapLogs = asyncHandler(async (req, res) => {
   res.json({ success: true, data });
 });
 
+exports.listDispatchOperators = asyncHandler(async (req, res) => {
+  const data = await routeCardService.listDispatchOperators();
+  res.json({ success: true, data });
+});
+
 exports.listRouteCards = asyncHandler(async (req, res) => {
-  const data = await routeCardService.listRouteCards(req.query);
+  const data = await routeCardService.listRouteCards(req.query, req.user);
   res.json({ success: true, data });
 });
 
@@ -120,4 +125,14 @@ exports.getTraceability = asyncHandler(async (req, res) => {
 exports.getCostComparison = asyncHandler(async (req, res) => {
   const data = await routeCardService.getCostComparison(req.params.id);
   res.json({ success: true, data });
+});
+
+exports.listProcessMovements = asyncHandler(async (req, res) => {
+  const data = await routeCardService.listProcessMovements(req.query);
+  res.json({ success: true, data });
+});
+
+exports.recordProcessMovement = asyncHandler(async (req, res) => {
+  const data = await routeCardService.recordProcessMovement(req.params.id, req.body, req.user);
+  res.status(201).json({ success: true, data });
 });

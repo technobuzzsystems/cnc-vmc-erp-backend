@@ -29,7 +29,7 @@ const RouteCard = sequelize.define(
     current_stage: { type: DataTypes.STRING(40), allowNull: false, defaultValue: 'QUOTE_PO' },
     status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'ACTIVE' },
 
-    // Stage 3: Raw Material + Incoming QC Gate
+    // Stage 2: Raw Material + Incoming QC Gate
     rm_stock_id: { type: DataTypes.INTEGER, allowNull: true },
     rm_heat_number: { type: DataTypes.STRING(100), allowNull: true },
     rm_batch_number: { type: DataTypes.STRING(100), allowNull: true },
@@ -42,19 +42,40 @@ const RouteCard = sequelize.define(
     rm_vendor_po_id: { type: DataTypes.INTEGER, allowNull: true },
     rm_qc_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
 
-    // Stage 4: Heat Treatment (5 sub-processes stored in RouteCardHeatTreatment)
+    // Stage 3: Heat Treatment (Optional • In-House / Outsourced IN-OUT + 5 sub-processes)
     heat_treatment_required: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
-    heat_treatment_mode: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'IN_HOUSE' },
+    heat_treatment_mode: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'IN_HOUSE' }, // IN_HOUSE | VENDOR
     heat_treatment_vendor_id: { type: DataTypes.INTEGER, allowNull: true },
+    heat_treatment_department: { type: DataTypes.STRING(150), allowNull: true },
     heat_treatment_challan_no: { type: DataTypes.STRING(80), allowNull: true },
+    heat_treatment_out_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    heat_treatment_in_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     heat_treatment_sent_at: { type: DataTypes.DATE, allowNull: true },
     heat_treatment_returned_at: { type: DataTypes.DATE, allowNull: true },
     heat_treatment_cert_no: { type: DataTypes.STRING(100), allowNull: true },
     heat_treatment_cert_url: { type: DataTypes.STRING(500), allowNull: true },
     heat_treatment_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     heat_treatment_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
+    heat_treatment_out_remarks: { type: DataTypes.TEXT, allowNull: true },
+    heat_treatment_in_remarks: { type: DataTypes.TEXT, allowNull: true },
 
-    // Stage 5: Roughing
+    // Stage 4: Rusting (Optional • In-House / Outsourced IN-OUT)
+    rusting_required: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    rusting_type: { type: DataTypes.STRING(80), allowNull: true, defaultValue: 'Anti-Rust Oil Dip' },
+    rusting_mode: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'IN_HOUSE' }, // IN_HOUSE | VENDOR
+    rusting_vendor_id: { type: DataTypes.INTEGER, allowNull: true },
+    rusting_department: { type: DataTypes.STRING(150), allowNull: true },
+    rusting_challan_no: { type: DataTypes.STRING(80), allowNull: true },
+    rusting_out_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    rusting_in_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    rusting_sent_at: { type: DataTypes.DATE, allowNull: true },
+    rusting_received_at: { type: DataTypes.DATE, allowNull: true },
+    rusting_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+    rusting_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'SKIPPED' },
+    rusting_out_remarks: { type: DataTypes.TEXT, allowNull: true },
+    rusting_in_remarks: { type: DataTypes.TEXT, allowNull: true },
+
+    // Legacy columns preserved for DB compatibility (unused)
     roughing_machine_id: { type: DataTypes.INTEGER, allowNull: true },
     roughing_operator_id: { type: DataTypes.INTEGER, allowNull: true },
     roughing_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
@@ -64,7 +85,7 @@ const RouteCard = sequelize.define(
     roughing_output_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     roughing_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
 
-    // Stage 6: CNC Machining + CNC QC Gate
+    // Stage 5: CNC Machining + CNC QC Gate
     cnc_machine_id: { type: DataTypes.INTEGER, allowNull: true },
     cnc_operator_id: { type: DataTypes.INTEGER, allowNull: true },
     cnc_program_no: { type: DataTypes.STRING(100), allowNull: true },
@@ -76,7 +97,7 @@ const RouteCard = sequelize.define(
     cnc_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     cnc_qc_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
 
-    // Stage 7: VMC Machining + VMC QC Gate
+    // Stage 6: VMC Machining + VMC QC Gate
     vmc_machine_id: { type: DataTypes.INTEGER, allowNull: true },
     vmc_operator_id: { type: DataTypes.INTEGER, allowNull: true },
     vmc_program_no: { type: DataTypes.STRING(100), allowNull: true },
@@ -88,26 +109,32 @@ const RouteCard = sequelize.define(
     vmc_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     vmc_qc_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
 
-    // Stage 8: Coating
+    // Stage 7: Coating (Optional • In-House / Outsourced IN-OUT)
+    coating_required: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     coating_type: { type: DataTypes.STRING(80), allowNull: true, defaultValue: 'Black Oxide' },
-    coating_mode: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'VENDOR' },
+    coating_mode: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'VENDOR' }, // IN_HOUSE | VENDOR
     coating_vendor_id: { type: DataTypes.INTEGER, allowNull: true },
+    coating_department: { type: DataTypes.STRING(150), allowNull: true },
     coating_challan_no: { type: DataTypes.STRING(80), allowNull: true },
     coating_batch_no: { type: DataTypes.STRING(80), allowNull: true },
+    coating_out_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    coating_in_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     coating_completed_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     coating_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     coating_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
     coating_sent_at: { type: DataTypes.DATE, allowNull: true },
     coating_received_at: { type: DataTypes.DATE, allowNull: true },
+    coating_out_remarks: { type: DataTypes.TEXT, allowNull: true },
+    coating_in_remarks: { type: DataTypes.TEXT, allowNull: true },
 
-    // Stage 9: Final Inspection
+    // Stage 8: Final Inspection
     final_qc_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
     final_inspection_cert_no: { type: DataTypes.STRING(80), allowNull: true },
     final_signoff_by: { type: DataTypes.INTEGER, allowNull: true },
     final_signoff_name: { type: DataTypes.STRING(120), allowNull: true },
     final_signoff_at: { type: DataTypes.DATE, allowNull: true },
 
-    // Stage 10: Marking
+    // Stage 9: Marking
     marking_type: { type: DataTypes.STRING(80), allowNull: true, defaultValue: 'Laser Marking' },
     marking_text: { type: DataTypes.STRING(250), allowNull: true },
     marking_serial_from: { type: DataTypes.STRING(80), allowNull: true },
@@ -119,7 +146,7 @@ const RouteCard = sequelize.define(
     marking_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
     marking_completed_at: { type: DataTypes.DATE, allowNull: true },
 
-    // Stage 11: Dispatch & Billing
+    // Stage 10: Dispatch & Billing
     invoice_id: { type: DataTypes.INTEGER, allowNull: true },
     invoice_no: { type: DataTypes.STRING(80), allowNull: true },
     packing_list_no: { type: DataTypes.STRING(80), allowNull: true },
@@ -127,6 +154,8 @@ const RouteCard = sequelize.define(
     gate_pass_no: { type: DataTypes.STRING(80), allowNull: true },
     transporter_name: { type: DataTypes.STRING(150), allowNull: true },
     vehicle_no: { type: DataTypes.STRING(60), allowNull: true },
+    dispatch_operator_id: { type: DataTypes.INTEGER, allowNull: true },
+    dispatch_assigned_at: { type: DataTypes.DATE, allowNull: true },
     dispatch_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
     dispatched_at: { type: DataTypes.DATE, allowNull: true },
     completed_at: { type: DataTypes.DATE, allowNull: true },

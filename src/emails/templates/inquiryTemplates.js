@@ -6,8 +6,8 @@ function renderQuotationEmail(data, branding = {}) {
 
   const rows = [
     { label: 'Raw Material', value: formatCurrency(data.materialCost) },
-    { label: 'Heat Treatment (5-Stage)', value: formatCurrency(data.heatTreatmentCost) },
-    { label: 'Roughing Operations', value: formatCurrency(data.roughingCost) },
+    { label: 'Heat Treatment (Optional)', value: formatCurrency(data.heatTreatmentCost) },
+    { label: 'Rusting / Anti-Rust (Optional)', value: formatCurrency(data.rustingCost || data.roughingCost) },
     { label: 'CNC Machining', value: formatCurrency(data.cncCost) },
     { label: 'VMC Machining', value: formatCurrency(data.vmcCost) },
     { label: 'Surface Coating', value: formatCurrency(data.coatingCost) },

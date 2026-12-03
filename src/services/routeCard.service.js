@@ -8,11 +8,13 @@ const {
   RouteCardQCLog,
   RouteCardScrapLog,
   RouteCardStageLog,
+  RouteCardProcessMovement,
   RawMaterialStock,
   Customer,
   VendorMaster,
   Machine,
   User,
+  Role,
   Inquiry,
   Estimation,
   Invoice,
@@ -23,6 +25,7 @@ const {
   QC_GATE_STAGES,
   QC_DECISIONS,
   HEAT_TREATMENT_SUBPROCESSES,
+  RUSTING_TYPES,
   COATING_TYPES,
   MARKING_TYPES,
   MACHINE_TYPES,
@@ -35,6 +38,35 @@ const {
 const rmInventoryService = require('./rmInventory.service');
 const adminNotificationService = require('./adminNotification.service');
 const { roundMoney } = require('../utils/mathHelpers');
+
+function isAdminUser(user) {
+  const code = String(user?.role_code || '').trim().toUpperCase();
+  const role = String(user?.role || '').trim().toLowerCase();
+  return code === 'ADMIN' || role === 'admin';
+}
+
+function isDispatchOperatorUser(user) {
+  const code = String(user?.role_code || '').trim().toUpperCase();
+  const role = String(user?.role || '').trim().toLowerCase();
+  return code === 'DISPATCH_OPERATOR' || role === 'dispatch operator';
+}
+
+async function listDispatchOperators() {
+  return User.findAll({
+    where: { status: 'Active' },
+    attributes: ['id', 'user_code', 'full_name', 'username', 'email', 'role', 'role_id'],
+    include: [
+      {
+        model: Role,
+        as: 'roleRecord',
+        where: { role_code: { [Op.in]: ['DISPATCH_OPERATOR', 'MARKING_DISPATCH'] } },
+        attributes: ['id', 'name', 'role_code'],
+        required: true,
+      },
+    ],
+    order: [['full_name', 'ASC']],
+  });
+}
 
 async function generateCode(Model, field, prefix, transaction) {
   const now = new Date();
@@ -68,6 +100,7 @@ async function recalculateActualCost(card, transaction) {
   const actual = roundMoney(
     Number(card.rm_total_cost || 0) +
       Number(card.heat_treatment_cost || 0) +
+      Number(card.rusting_cost || 0) +
       Number(card.roughing_cost || 0) +
       Number(card.cnc_cost || 0) +
       Number(card.vmc_cost || 0) +
@@ -85,6 +118,7 @@ function getWorkflowMeta() {
     qcGates: QC_GATE_STAGES,
     qcDecisions: QC_DECISIONS,
     heatTreatmentSubProcesses: HEAT_TREATMENT_SUBPROCESSES,
+    rustingTypes: RUSTING_TYPES,
     coatingTypes: COATING_TYPES,
     markingTypes: MARKING_TYPES,
     machineTypes: MACHINE_TYPES,
@@ -138,7 +172,7 @@ async function getSummary() {
   };
 }
 
-async function listRouteCards(filters = {}) {
+async function listRouteCards(filters = {}, user = null) {
   const where = {};
   if (filters.stage && STAGE_KEYS.includes(filters.stage)) {
     where.current_stage = filters.stage;
@@ -152,6 +186,17 @@ async function listRouteCards(filters = {}) {
   if (filters.customer_id) {
     where.customer_id = Number(filters.customer_id);
   }
+  if (filters.dispatch_operator_id) {
+    where.dispatch_operator_id = Number(filters.dispatch_operator_id);
+  }
+
+  // Dispatch Operators ONLY see jobs assigned to them by Admin
+  if (isDispatchOperatorUser(user) && user?.id) {
+    where.dispatch_operator_id = Number(user.id);
+  } else if (['true', '1'].includes(String(filters.assigned_to_me || '').toLowerCase()) && user?.id) {
+    where.dispatch_operator_id = Number(user.id);
+  }
+
   if (filters.search) {
     const q = `%${filters.search.trim()}%`;
     where[Op.or] = [
@@ -170,9 +215,13 @@ async function listRouteCards(filters = {}) {
     include: [
       { model: Customer, as: 'customer', attributes: ['id', 'customer_code', 'name', 'company_name'], required: false },
       { model: RouteCardHeatTreatment, as: 'heatTreatments', required: false },
+      { model: VendorMaster, as: 'heatTreatmentVendor', attributes: ['id', 'vendor_name'], required: false },
+      { model: VendorMaster, as: 'rustingVendor', attributes: ['id', 'vendor_name'], required: false },
+      { model: VendorMaster, as: 'coatingVendor', attributes: ['id', 'vendor_name'], required: false },
       { model: Machine, as: 'roughingMachine', attributes: ['id', 'machine_code', 'name'], required: false },
       { model: Machine, as: 'cncMachine', attributes: ['id', 'machine_code', 'name'], required: false },
       { model: Machine, as: 'vmcMachine', attributes: ['id', 'machine_code', 'name'], required: false },
+      { model: User, as: 'dispatchOperator', attributes: ['id', 'full_name', 'username'], required: false },
     ],
     order: [
       ['id', 'DESC'],
@@ -189,6 +238,7 @@ async function getRouteCardById(id, transaction = null) {
       { model: Estimation, as: 'estimation', required: false },
       { model: RawMaterialStock, as: 'rmStock', required: false },
       { model: VendorMaster, as: 'heatTreatmentVendor', required: false },
+      { model: VendorMaster, as: 'rustingVendor', required: false },
       { model: VendorMaster, as: 'coatingVendor', required: false },
       { model: Machine, as: 'roughingMachine', required: false },
       { model: Machine, as: 'cncMachine', required: false },
@@ -196,6 +246,7 @@ async function getRouteCardById(id, transaction = null) {
       { model: User, as: 'roughingOperator', attributes: ['id', 'full_name', 'username'], required: false },
       { model: User, as: 'cncOperator', attributes: ['id', 'full_name', 'username'], required: false },
       { model: User, as: 'vmcOperator', attributes: ['id', 'full_name', 'username'], required: false },
+      { model: User, as: 'dispatchOperator', attributes: ['id', 'full_name', 'username'], required: false },
       { model: Invoice, as: 'primaryInvoice', required: false },
       { model: RouteCardAttachment, as: 'attachments', required: false },
       { model: RouteCardHeatTreatment, as: 'heatTreatments', required: false },
@@ -203,6 +254,12 @@ async function getRouteCardById(id, transaction = null) {
       { model: RouteCardQCLog, as: 'qcLogs', required: false },
       { model: RouteCardScrapLog, as: 'scrapLogs', required: false },
       { model: RouteCardStageLog, as: 'stageLogs', required: false },
+      {
+        model: RouteCardProcessMovement,
+        as: 'processMovements',
+        include: [{ model: VendorMaster, as: 'vendor', attributes: ['id', 'vendor_name'], required: false }],
+        required: false,
+      },
     ],
     order: [
       [{ model: RouteCardHeatTreatment, as: 'heatTreatments' }, 'step_order', 'ASC'],
@@ -210,6 +267,7 @@ async function getRouteCardById(id, transaction = null) {
       [{ model: RouteCardQCLog, as: 'qcLogs' }, 'id', 'DESC'],
       [{ model: RouteCardScrapLog, as: 'scrapLogs' }, 'id', 'DESC'],
       [{ model: RouteCardStageLog, as: 'stageLogs' }, 'id', 'DESC'],
+      [{ model: RouteCardProcessMovement, as: 'processMovements' }, 'id', 'DESC'],
     ],
     transaction,
   });
@@ -239,6 +297,13 @@ async function createRouteCard(payload, user, externalTx = null) {
     const qty = Math.max(1, parseInt(payload.quantity || 1, 10));
     const startStage = payload.release_immediately || payload.customer_po_no ? 'RM_QC' : 'QUOTE_PO';
 
+    const htRequired = payload.heat_treatment_required !== false;
+    const rustingRequired = Boolean(payload.rusting_required);
+    const coatingRequired =
+      payload.coating_required !== undefined
+        ? Boolean(payload.coating_required)
+        : payload.coating_type !== 'None';
+
     const card = await RouteCard.create(
       {
         route_card_no,
@@ -260,12 +325,23 @@ async function createRouteCard(payload, user, externalTx = null) {
         good_qty: qty,
         priority: payload.priority || 'Normal',
         due_date: payload.due_date || null,
-        heat_treatment_required: payload.heat_treatment_required !== false,
+        heat_treatment_required: htRequired,
         heat_treatment_mode: payload.heat_treatment_mode || 'IN_HOUSE',
         heat_treatment_vendor_id: payload.heat_treatment_vendor_id || null,
-        coating_type: payload.coating_type || 'Black Oxide',
+        heat_treatment_department: payload.heat_treatment_department || null,
+        heat_treatment_status: htRequired ? 'PENDING' : 'SKIPPED',
+        rusting_required: rustingRequired,
+        rusting_type: rustingRequired ? payload.rusting_type || 'Anti-Rust Oil Dip' : 'None',
+        rusting_mode: payload.rusting_mode || 'IN_HOUSE',
+        rusting_vendor_id: payload.rusting_vendor_id || null,
+        rusting_department: payload.rusting_department || null,
+        rusting_status: rustingRequired ? 'PENDING' : 'SKIPPED',
+        coating_required: coatingRequired,
+        coating_type: coatingRequired ? payload.coating_type || 'Black Oxide' : 'None',
         coating_mode: payload.coating_mode || 'VENDOR',
         coating_vendor_id: payload.coating_vendor_id || null,
+        coating_department: payload.coating_department || null,
+        coating_status: coatingRequired ? 'PENDING' : 'SKIPPED',
         marking_type: payload.marking_type || 'Laser Marking',
         marking_text: payload.marking_text || `${payload.part_number || payload.part_name} / ${route_card_no}`,
         unit_price: Number(payload.unit_price || 0),
@@ -293,6 +369,7 @@ async function createRouteCard(payload, user, externalTx = null) {
         mode: step.mode || card.heat_treatment_mode || 'IN_HOUSE',
         vendor_id: step.vendor_id || card.heat_treatment_vendor_id || null,
         status: step.enabled === false || !card.heat_treatment_required ? 'SKIPPED' : 'PENDING',
+        qty: step.enabled === false || !card.heat_treatment_required ? 0 : Number(step.qty || qty),
         target_hardness: step.target_hardness || null,
       })),
       { transaction }
@@ -303,7 +380,7 @@ async function createRouteCard(payload, user, externalTx = null) {
       null,
       startStage,
       'ROUTE_CARD_CREATED',
-      `Created Route Card ${route_card_no} (PO: ${card.customer_po_no || 'Pending'}, Qty: ${qty})`,
+      `Created Route Card ${route_card_no} (PO: ${card.customer_po_no || 'Pending'}, Qty: ${qty} | HT: ${htRequired ? 'Yes' : 'No'}, Rusting: ${rustingRequired ? 'Yes' : 'No'}, Coating: ${coatingRequired ? 'Yes' : 'No'})`,
       user,
       transaction
     );
@@ -518,18 +595,24 @@ async function createHeatTreatmentChallan(cardId, payload, user) {
       throw err;
     }
 
+    const mode = String(payload.mode || card.heat_treatment_mode || 'VENDOR').toUpperCase();
+    const prefix = mode === 'IN_HOUSE' ? 'HT-INT' : 'HT-CHL';
     const challanNo =
-      payload.challan_no || (await generateCode(RouteCard, 'heat_treatment_challan_no', 'HT-CHL', transaction));
+      payload.challan_no || (await generateCode(RouteCard, 'heat_treatment_challan_no', prefix, transaction));
+    const outQty = Number(payload.out_qty ?? card.good_qty ?? card.quantity);
 
     const updates = {
-      heat_treatment_mode: payload.mode || 'VENDOR',
-      heat_treatment_vendor_id: payload.vendor_id || card.heat_treatment_vendor_id,
+      heat_treatment_mode: mode,
+      heat_treatment_vendor_id: mode === 'VENDOR' ? (payload.vendor_id || card.heat_treatment_vendor_id || null) : null,
+      heat_treatment_department: mode === 'IN_HOUSE' ? (payload.department || card.heat_treatment_department || 'In-House Heat Treat Furnace') : null,
       heat_treatment_challan_no: challanNo,
-      heat_treatment_sent_at: payload.sent_at || new Date(),
-      heat_treatment_status: 'IN_PROGRESS',
+      heat_treatment_out_qty: outQty,
+      heat_treatment_sent_at: payload.sent_at ? new Date(payload.sent_at) : new Date(),
+      heat_treatment_out_remarks: payload.remarks !== undefined ? payload.remarks : card.heat_treatment_out_remarks,
+      heat_treatment_status: 'OUT_SENT',
     };
     if (payload.cost != null) updates.heat_treatment_cost = roundMoney(payload.cost);
-    if (payload.returned_at) updates.heat_treatment_returned_at = payload.returned_at;
+    if (payload.returned_at) updates.heat_treatment_returned_at = new Date(payload.returned_at);
     if (payload.test_cert_no) updates.heat_treatment_cert_no = payload.test_cert_no;
     if (payload.test_cert_url) updates.heat_treatment_cert_url = payload.test_cert_url;
 
@@ -540,8 +623,8 @@ async function createHeatTreatmentChallan(cardId, payload, user) {
       card.id,
       'HEAT_TREATMENT',
       'HEAT_TREATMENT',
-      'HEAT_TREAT_CHALLAN',
-      `Heat Treatment Job-Work Challan ${challanNo} (${updates.heat_treatment_mode})`,
+      'HEAT_TREAT_OUT',
+      `Heat Treatment OUT (${mode}) | Slip/Challan: ${challanNo} | OUT Qty: ${outQty}${updates.heat_treatment_department ? ` | Dept: ${updates.heat_treatment_department}` : ''}`,
       user,
       transaction
     );
@@ -597,6 +680,11 @@ async function updateHeatTreatmentStep(cardId, stepId, payload, user) {
       }
     }
 
+    const stepQty =
+      payload.qty !== undefined && payload.qty !== '' && payload.qty !== null
+        ? Math.max(0, parseInt(payload.qty, 10) || 0)
+        : Number(step.qty || card.heat_treatment_out_qty || card.good_qty || card.quantity || 0);
+
     await step.update(
       {
         enabled: payload.enabled !== undefined ? Boolean(payload.enabled) : step.enabled,
@@ -604,6 +692,7 @@ async function updateHeatTreatmentStep(cardId, stepId, payload, user) {
         vendor_id: payload.vendor_id !== undefined ? payload.vendor_id : step.vendor_id,
         challan_no: payload.challan_no !== undefined ? payload.challan_no : step.challan_no,
         status: newStatus,
+        qty: stepQty,
         target_hardness: payload.target_hardness !== undefined ? payload.target_hardness : step.target_hardness,
         actual_hardness: payload.actual_hardness !== undefined ? payload.actual_hardness : step.actual_hardness,
         temperature_c: payload.temperature_c !== undefined ? payload.temperature_c : step.temperature_c,
@@ -633,19 +722,32 @@ async function updateHeatTreatmentStep(cardId, stepId, payload, user) {
     const anyInProgress = enabledSteps.some((s) => ['IN_PROGRESS', 'COMPLETED'].includes(s.status));
     const stepsCostSum = roundMoney(refreshedSteps.reduce((acc, s) => acc + Number(s.cost || 0), 0));
 
-    const htStatus = allDone ? 'COMPLETED' : anyInProgress ? 'IN_PROGRESS' : 'PENDING';
+    // Only wait for vendor IN entry if job was sent OUT to an external VENDOR and has not been returned yet
+    const waitingForVendorIn =
+      card.heat_treatment_mode === 'VENDOR' &&
+      card.heat_treatment_status === 'OUT_SENT' &&
+      !card.heat_treatment_returned_at;
+    const htStatus =
+      allDone && !waitingForVendorIn
+        ? 'COMPLETED'
+        : waitingForVendorIn
+        ? 'OUT_SENT'
+        : anyInProgress
+        ? 'IN_PROGRESS'
+        : 'PENDING';
     const cardUpdates = {
       heat_treatment_status: htStatus,
       heat_treatment_cost: Math.max(stepsCostSum, Number(card.heat_treatment_cost || 0)),
     };
     if (payload.test_cert_no) cardUpdates.heat_treatment_cert_no = payload.test_cert_no;
     if (payload.test_cert_url) cardUpdates.heat_treatment_cert_url = payload.test_cert_url;
-    if (allDone && !card.heat_treatment_returned_at) cardUpdates.heat_treatment_returned_at = new Date();
 
     let toStage = card.current_stage;
-    if (allDone && card.current_stage === 'HEAT_TREATMENT') {
-      toStage = 'ROUGHING';
-      cardUpdates.current_stage = 'ROUGHING';
+    if (allDone && !waitingForVendorIn && card.current_stage === 'HEAT_TREATMENT') {
+      if (!card.heat_treatment_returned_at) cardUpdates.heat_treatment_returned_at = new Date();
+      if (!card.heat_treatment_in_qty) cardUpdates.heat_treatment_in_qty = stepQty || card.heat_treatment_out_qty || card.good_qty || card.quantity;
+      toStage = getNextStage('HEAT_TREATMENT', card) || 'CNC_QC';
+      cardUpdates.current_stage = toStage;
       cardUpdates.status = 'ACTIVE';
     }
 
@@ -657,7 +759,7 @@ async function updateHeatTreatmentStep(cardId, stepId, payload, user) {
       'HEAT_TREATMENT',
       toStage,
       `HEAT_TREAT_${step.step_order}_${newStatus}`,
-      `Step #${step.step_order} (${step.process_name}) → ${newStatus}${payload.actual_hardness ? ` | Hardness: ${payload.actual_hardness}` : ''}`,
+      `Step #${step.step_order} (${step.process_name}) → ${newStatus} | Qty: ${stepQty} Pcs${payload.temperature_c ? ` | Temp: ${payload.temperature_c}°C` : ''}${payload.actual_hardness ? ` | Hardness: ${payload.actual_hardness}` : ''}`,
       user,
       transaction
     );
@@ -919,6 +1021,12 @@ async function recordQcGate(id, payload, user) {
       throw err;
     }
 
+    if (qcGate === 'FINAL_INSPECTION' && !isAdminUser(user)) {
+      const err = new Error('Access denied: Only Admin can perform Final Inspection sign-off.');
+      err.statusCode = 403;
+      throw err;
+    }
+
     assertStageUnlocked(card, qcGate, `${qcGate} Inspection`);
 
     // Enforce pre-gate completion checks
@@ -1065,8 +1173,8 @@ async function recordQcGate(id, payload, user) {
       updates.status = 'REWORK';
       if (toStage === 'CNC_QC') updates.cnc_status = 'REWORK';
       if (toStage === 'VMC_QC') updates.vmc_status = 'REWORK';
-      if (toStage === 'ROUGHING') updates.roughing_status = 'REWORK';
-      if (toStage === 'COATING') updates.coating_status = 'REWORK';
+      if (toStage === 'RUSTING') updates.rusting_status = 'PENDING';
+      if (toStage === 'COATING') updates.coating_status = 'PENDING';
       notifyMeta = { type: 'QC_FAIL', qcGate, cardNo: card.route_card_no, cardId: card.id };
     } else if (decision === 'HOLD') {
       updates.status = 'HOLD';
@@ -1116,21 +1224,21 @@ async function recordQcGate(id, payload, user) {
 }
 
 // ---------------------------------------------------------------------------
-// Stage Actions: Release PO, Coating, Marking, Dispatch, Hold/Resume
-// (Also supports quick START/COMPLETE for Roughing/CNC/VMC via Operation Logs)
+// Stage Actions: Release PO, Heat Treat IN/OUT, Rusting IN/OUT, Coating IN/OUT,
+// Optional Stage Toggles/Skips, Marking, Dispatch, Hold/Resume
 // ---------------------------------------------------------------------------
 async function performStageAction(id, payload, user) {
   const action = String(payload.action || '').toUpperCase();
 
   // Route machining start/complete through operation logs so run_time & output_qty are always tracked
-  if (['START_ROUGHING', 'START_CNC', 'START_VMC'].includes(action)) {
-    const stageMap = { START_ROUGHING: 'ROUGHING', START_CNC: 'CNC_QC', START_VMC: 'VMC_QC' };
+  if (['START_CNC', 'START_VMC'].includes(action)) {
+    const stageMap = { START_CNC: 'CNC_QC', START_VMC: 'VMC_QC' };
     const { routeCard } = await startOperation(id, { ...payload, stage: stageMap[action] }, user);
     return routeCard;
   }
 
-  if (['COMPLETE_ROUGHING', 'COMPLETE_CNC', 'COMPLETE_VMC'].includes(action)) {
-    const stageMap = { COMPLETE_ROUGHING: 'ROUGHING', COMPLETE_CNC: 'CNC_QC', COMPLETE_VMC: 'VMC_QC' };
+  if (['COMPLETE_CNC', 'COMPLETE_VMC'].includes(action)) {
+    const stageMap = { COMPLETE_CNC: 'CNC_QC', COMPLETE_VMC: 'VMC_QC' };
     const stage = stageMap[action];
     const openOp = await RouteCardOperationLog.findOne({
       where: { route_card_id: id, stage, status: 'IN_PROGRESS' },
@@ -1139,9 +1247,49 @@ async function performStageAction(id, payload, user) {
     if (openOp) {
       return completeOperation(id, openOp.id, payload, user);
     }
-    // If operator logs start & complete in one step, create & immediately complete operation log
     const { operation_id } = await startOperation(id, { ...payload, stage }, user);
     return completeOperation(id, operation_id, payload, user);
+  }
+
+  // Unified Process IN / OUT Ledger delegation for Heat Treatment, Rusting & Coating
+  const processActionMap = {
+    HEAT_TREAT_OUT: { process_type: 'HEAT_TREATMENT', direction: 'OUT' },
+    HEAT_TREAT_IN: { process_type: 'HEAT_TREATMENT', direction: 'IN' },
+    RUSTING_OUT: { process_type: 'RUSTING', direction: 'OUT' },
+    RUSTING_IN: { process_type: 'RUSTING', direction: 'IN' },
+    COATING_OUT: { process_type: 'COATING', direction: 'OUT' },
+    SEND_COATING: { process_type: 'COATING', direction: 'OUT' },
+    COATING_IN: { process_type: 'COATING', direction: 'IN' },
+    COMPLETE_COATING: { process_type: 'COATING', direction: 'IN' },
+  };
+  if (processActionMap[action]) {
+    const { process_type, direction } = processActionMap[action];
+    const normalized = {
+      process_type,
+      direction,
+      mode: payload.mode || payload.heat_treatment_mode || payload.rusting_mode || payload.coating_mode,
+      vendor_id: payload.vendor_id || payload.heat_treatment_vendor_id || payload.rusting_vendor_id || payload.coating_vendor_id,
+      vendor_or_dept_name: payload.vendor_or_dept_name || payload.department || payload.heat_treatment_department || payload.rusting_department || payload.coating_department,
+      sub_type: payload.sub_type || payload.rusting_type || payload.coating_type,
+      challan_no: payload.challan_no || payload.heat_treatment_challan_no || payload.rusting_challan_no || payload.coating_challan_no,
+      quantity:
+        payload.quantity ??
+        (direction === 'OUT'
+          ? payload.out_qty ?? payload.heat_treatment_out_qty ?? payload.rusting_out_qty ?? payload.coating_out_qty
+          : payload.in_qty ?? payload.heat_treatment_in_qty ?? payload.rusting_in_qty ?? payload.coating_in_qty ?? payload.coating_completed_qty),
+      short_or_damaged_qty: payload.short_or_damaged_qty ?? 0,
+      expected_return_date: payload.expected_return_date,
+      vehicle_or_carrier: payload.vehicle_or_carrier,
+      test_cert_or_batch_no: payload.test_cert_or_batch_no || payload.heat_treatment_cert_no || payload.test_cert_no || payload.coating_batch_no,
+      cost: payload.cost ?? payload.heat_treatment_cost ?? payload.rusting_cost ?? payload.coating_cost ?? 0,
+      remarks:
+        payload.remarks ||
+        (direction === 'OUT'
+          ? payload.heat_treatment_out_remarks || payload.rusting_out_remarks || payload.coating_out_remarks
+          : payload.heat_treatment_in_remarks || payload.rusting_in_remarks || payload.coating_in_remarks),
+      complete_stage: payload.complete_stage,
+    };
+    return recordProcessMovement(id, normalized, user);
   }
 
   let dispatchedCardId = null;
@@ -1157,6 +1305,7 @@ async function performStageAction(id, payload, user) {
     const fromStage = card.current_stage;
     let toStage = fromStage;
     const updates = {};
+    let autoNotes = payload.notes || null;
 
     switch (action) {
       case 'RELEASE_PO':
@@ -1169,36 +1318,293 @@ async function performStageAction(id, payload, user) {
         updates.status = 'ACTIVE';
         break;
 
-      case 'SEND_COATING':
-        assertStageUnlocked(card, 'COATING', 'Send for Coating');
-        updates.coating_type = payload.coating_type || card.coating_type;
-        updates.coating_mode = payload.coating_mode || card.coating_mode;
-        updates.coating_vendor_id = payload.coating_vendor_id || card.coating_vendor_id;
-        updates.coating_challan_no =
-          payload.coating_challan_no ||
-          card.coating_challan_no ||
-          (await generateCode(RouteCard, 'coating_challan_no', 'CT-CHL', transaction));
-        updates.coating_batch_no = payload.coating_batch_no || card.coating_batch_no;
-        updates.coating_status = 'IN_PROGRESS';
-        updates.coating_sent_at = new Date();
-        updates.status = 'ACTIVE';
+      case 'UPDATE_OPTIONAL_STAGES': {
+        if (['COMPLETED', 'SCRAPPED'].includes(card.status)) {
+          const err = new Error(`Cannot change optional stages on ${card.status} Route Card.`);
+          err.statusCode = 400;
+          throw err;
+        }
+        const changes = [];
+        if (payload.heat_treatment_required !== undefined) {
+          const req = Boolean(payload.heat_treatment_required);
+          updates.heat_treatment_required = req;
+          if (!req && card.heat_treatment_status === 'PENDING') {
+            updates.heat_treatment_status = 'SKIPPED';
+            await RouteCardHeatTreatment.update(
+              { enabled: false, status: 'SKIPPED' },
+              { where: { route_card_id: card.id, status: 'PENDING' }, transaction }
+            );
+          } else if (req && card.heat_treatment_status === 'SKIPPED') {
+            updates.heat_treatment_status = 'PENDING';
+            await RouteCardHeatTreatment.update(
+              { enabled: true, status: 'PENDING' },
+              { where: { route_card_id: card.id, status: 'SKIPPED' }, transaction }
+            );
+          }
+          changes.push(`Heat Treat=${req ? 'Required' : 'Not Required'}`);
+        }
+        if (payload.rusting_required !== undefined) {
+          const req = Boolean(payload.rusting_required);
+          updates.rusting_required = req;
+          if (!req && card.rusting_status === 'PENDING') updates.rusting_status = 'SKIPPED';
+          if (req && card.rusting_status === 'SKIPPED') updates.rusting_status = 'PENDING';
+          if (req && (!card.rusting_type || card.rusting_type === 'None')) {
+            updates.rusting_type = payload.rusting_type || 'Anti-Rust Oil Dip';
+          }
+          changes.push(`Rusting=${req ? 'Required' : 'Not Required'}`);
+        }
+        if (payload.coating_required !== undefined) {
+          const req = Boolean(payload.coating_required);
+          updates.coating_required = req;
+          if (!req && card.coating_status === 'PENDING') {
+            updates.coating_status = 'SKIPPED';
+            updates.coating_type = 'None';
+          } else if (req && card.coating_status === 'SKIPPED') {
+            updates.coating_status = 'PENDING';
+            updates.coating_type = payload.coating_type && payload.coating_type !== 'None' ? payload.coating_type : 'Black Oxide';
+          }
+          changes.push(`Coating=${req ? 'Required' : 'Not Required'}`);
+        }
+        autoNotes = autoNotes || `Updated optional stages: ${changes.join(', ')}`;
         break;
+      }
+
+      // ---------------------------------------------------------------------
+      // Stage 3: Heat Treatment (Optional • In-House / Outsourced OUT & IN)
+      // ---------------------------------------------------------------------
+      case 'HEAT_TREAT_OUT': {
+        assertStageUnlocked(card, 'HEAT_TREATMENT', 'Heat Treatment OUT Entry');
+        if (card.rm_qc_status !== 'PASS') {
+          const err = new Error('Stage-Gate Lock: RM QC must PASS before Heat Treatment OUT entry.');
+          err.statusCode = 400;
+          throw err;
+        }
+        const mode = String(payload.heat_treatment_mode || payload.mode || card.heat_treatment_mode || 'IN_HOUSE').toUpperCase();
+        const prefix = mode === 'IN_HOUSE' ? 'HT-INT' : 'HT-CHL';
+        const challanNo =
+          payload.heat_treatment_challan_no ||
+          payload.challan_no ||
+          card.heat_treatment_challan_no ||
+          (await generateCode(RouteCard, 'heat_treatment_challan_no', prefix, transaction));
+        const outQty = Number(payload.heat_treatment_out_qty ?? payload.out_qty ?? card.good_qty ?? card.quantity);
+
+        updates.heat_treatment_required = true;
+        updates.heat_treatment_mode = mode;
+        updates.heat_treatment_vendor_id = mode === 'VENDOR' ? (payload.heat_treatment_vendor_id || payload.vendor_id || card.heat_treatment_vendor_id || null) : null;
+        updates.heat_treatment_department = mode === 'IN_HOUSE' ? (payload.heat_treatment_department || payload.department || card.heat_treatment_department || 'In-House Heat Treat Furnace') : null;
+        updates.heat_treatment_challan_no = challanNo;
+        updates.heat_treatment_out_qty = outQty;
+        updates.heat_treatment_sent_at = payload.sent_at ? new Date(payload.sent_at) : new Date();
+        updates.heat_treatment_out_remarks = payload.heat_treatment_out_remarks ?? payload.remarks ?? card.heat_treatment_out_remarks;
+        updates.heat_treatment_status = 'OUT_SENT';
+        updates.status = 'ACTIVE';
+        autoNotes = autoNotes || `Heat Treat OUT (${mode}) | Slip/Challan: ${challanNo} | OUT Qty: ${outQty}`;
+        break;
+      }
+
+      case 'HEAT_TREAT_IN': {
+        assertStageUnlocked(card, 'HEAT_TREATMENT', 'Heat Treatment IN Entry');
+        if (card.heat_treatment_status !== 'OUT_SENT' && !card.heat_treatment_sent_at) {
+          const err = new Error('Record Heat Treatment OUT Entry (In-House / Vendor) before recording IN Entry.');
+          err.statusCode = 400;
+          throw err;
+        }
+        const inQty = Number(payload.heat_treatment_in_qty ?? payload.in_qty ?? card.heat_treatment_out_qty ?? card.good_qty ?? card.quantity);
+        updates.heat_treatment_in_qty = inQty;
+        updates.heat_treatment_returned_at = payload.returned_at ? new Date(payload.returned_at) : new Date();
+        if (payload.heat_treatment_cert_no !== undefined || payload.test_cert_no !== undefined) {
+          updates.heat_treatment_cert_no = payload.heat_treatment_cert_no ?? payload.test_cert_no;
+        }
+        if (payload.heat_treatment_cost != null || payload.cost != null) {
+          updates.heat_treatment_cost = roundMoney(payload.heat_treatment_cost ?? payload.cost);
+        }
+        updates.heat_treatment_in_remarks = payload.heat_treatment_in_remarks ?? payload.remarks ?? card.heat_treatment_in_remarks;
+        updates.heat_treatment_status = 'COMPLETED';
+
+        // Mark any remaining enabled pending HT sub-processes as COMPLETED
+        await RouteCardHeatTreatment.update(
+          { status: 'COMPLETED', completed_at: new Date(), returned_at: updates.heat_treatment_returned_at },
+          { where: { route_card_id: card.id, enabled: true, status: { [Op.in]: ['PENDING', 'IN_PROGRESS'] } }, transaction }
+        );
+
+        const nextCardState = { ...card.get({ plain: true }), ...updates };
+        toStage = getNextStage('HEAT_TREATMENT', nextCardState) || 'CNC_QC';
+        updates.current_stage = toStage;
+        updates.status = 'ACTIVE';
+        autoNotes =
+          autoNotes ||
+          `Heat Treat IN (${card.heat_treatment_mode}) | IN Qty: ${inQty}${updates.heat_treatment_cert_no ? ` | Cert: ${updates.heat_treatment_cert_no}` : ''}${updates.heat_treatment_cost ? ` | Cost: ₹${updates.heat_treatment_cost}` : ''}`;
+        break;
+      }
+
+      case 'SKIP_HEAT_TREATMENT': {
+        assertStageUnlocked(card, 'HEAT_TREATMENT', 'Skip Heat Treatment');
+        updates.heat_treatment_required = false;
+        updates.heat_treatment_status = 'SKIPPED';
+        await RouteCardHeatTreatment.update(
+          { enabled: false, status: 'SKIPPED' },
+          { where: { route_card_id: card.id }, transaction }
+        );
+        const nextCardState = { ...card.get({ plain: true }), ...updates };
+        toStage = getNextStage('HEAT_TREATMENT', nextCardState) || 'CNC_QC';
+        updates.current_stage = toStage;
+        updates.status = 'ACTIVE';
+        autoNotes = autoNotes || `Heat Treatment marked Not Required (Skipped) → ${toStage}`;
+        break;
+      }
+
+      // ---------------------------------------------------------------------
+      // Stage 4: Rusting (Optional • In-House / Outsourced OUT & IN)
+      // ---------------------------------------------------------------------
+      case 'RUSTING_OUT': {
+        assertStageUnlocked(card, 'RUSTING', 'Rusting OUT Entry');
+        const mode = String(payload.rusting_mode || payload.mode || card.rusting_mode || 'IN_HOUSE').toUpperCase();
+        const prefix = mode === 'IN_HOUSE' ? 'RS-INT' : 'RS-CHL';
+        const challanNo =
+          payload.rusting_challan_no ||
+          payload.challan_no ||
+          card.rusting_challan_no ||
+          (await generateCode(RouteCard, 'rusting_challan_no', prefix, transaction));
+        const outQty = Number(payload.rusting_out_qty ?? payload.out_qty ?? card.good_qty ?? card.quantity);
+
+        updates.rusting_required = true;
+        updates.rusting_type = payload.rusting_type || card.rusting_type || 'Anti-Rust Oil Dip';
+        updates.rusting_mode = mode;
+        updates.rusting_vendor_id = mode === 'VENDOR' ? (payload.rusting_vendor_id || payload.vendor_id || card.rusting_vendor_id || null) : null;
+        updates.rusting_department = mode === 'IN_HOUSE' ? (payload.rusting_department || payload.department || card.rusting_department || 'In-House Anti-Rust Bay') : null;
+        updates.rusting_challan_no = challanNo;
+        updates.rusting_out_qty = outQty;
+        updates.rusting_sent_at = payload.sent_at ? new Date(payload.sent_at) : new Date();
+        updates.rusting_out_remarks = payload.rusting_out_remarks ?? payload.remarks ?? card.rusting_out_remarks;
+        updates.rusting_status = 'OUT_SENT';
+        updates.status = 'ACTIVE';
+        autoNotes = autoNotes || `Rusting OUT (${mode} — ${updates.rusting_type}) | Slip/Challan: ${challanNo} | OUT Qty: ${outQty}`;
+        break;
+      }
+
+      case 'RUSTING_IN': {
+        assertStageUnlocked(card, 'RUSTING', 'Rusting IN Entry');
+        if (card.rusting_status !== 'OUT_SENT' && !card.rusting_sent_at) {
+          const err = new Error('Record Rusting OUT Entry (In-House / Vendor) before recording IN Entry.');
+          err.statusCode = 400;
+          throw err;
+        }
+        const inQty = Number(payload.rusting_in_qty ?? payload.in_qty ?? card.rusting_out_qty ?? card.good_qty ?? card.quantity);
+        updates.rusting_in_qty = inQty;
+        updates.rusting_received_at = payload.received_at ? new Date(payload.received_at) : new Date();
+        if (payload.rusting_cost != null || payload.cost != null) {
+          updates.rusting_cost = roundMoney(payload.rusting_cost ?? payload.cost);
+        }
+        updates.rusting_in_remarks = payload.rusting_in_remarks ?? payload.remarks ?? card.rusting_in_remarks;
+        updates.rusting_status = 'COMPLETED';
+
+        toStage = getNextStage('RUSTING', card) || 'CNC_QC';
+        updates.current_stage = toStage;
+        updates.status = 'ACTIVE';
+        autoNotes =
+          autoNotes ||
+          `Rusting IN (${card.rusting_mode}) | IN Qty: ${inQty}${updates.rusting_cost ? ` | Cost: ₹${updates.rusting_cost}` : ''}`;
+        break;
+      }
+
+      case 'SKIP_RUSTING': {
+        assertStageUnlocked(card, 'RUSTING', 'Skip Rusting');
+        updates.rusting_required = false;
+        updates.rusting_type = 'None';
+        updates.rusting_status = 'SKIPPED';
+        toStage = 'CNC_QC';
+        updates.current_stage = toStage;
+        updates.status = 'ACTIVE';
+        autoNotes = autoNotes || 'Rusting marked Not Required (Skipped) → CNC_QC';
+        break;
+      }
+
+      // ---------------------------------------------------------------------
+      // Stage 7: Coating (Optional • In-House / Outsourced OUT & IN)
+      // ---------------------------------------------------------------------
+      case 'SEND_COATING':
+      case 'COATING_OUT': {
+        assertStageUnlocked(card, 'COATING', 'Coating OUT Entry');
+        const mode = String(payload.coating_mode || payload.mode || card.coating_mode || 'VENDOR').toUpperCase();
+        const prefix = mode === 'IN_HOUSE' ? 'CT-INT' : 'CT-CHL';
+        const challanNo =
+          payload.coating_challan_no ||
+          payload.challan_no ||
+          card.coating_challan_no ||
+          (await generateCode(RouteCard, 'coating_challan_no', prefix, transaction));
+        const outQty = Number(payload.coating_out_qty ?? payload.out_qty ?? card.good_qty ?? card.quantity);
+
+        updates.coating_required = true;
+        updates.coating_type = payload.coating_type || card.coating_type || 'Black Oxide';
+        updates.coating_mode = mode;
+        updates.coating_vendor_id = mode === 'VENDOR' ? (payload.coating_vendor_id || payload.vendor_id || card.coating_vendor_id || null) : null;
+        updates.coating_department = mode === 'IN_HOUSE' ? (payload.coating_department || payload.department || card.coating_department || 'In-House Coating Shop') : null;
+        updates.coating_challan_no = challanNo;
+        updates.coating_batch_no = payload.coating_batch_no || card.coating_batch_no;
+        updates.coating_out_qty = outQty;
+        updates.coating_sent_at = payload.sent_at ? new Date(payload.sent_at) : new Date();
+        updates.coating_out_remarks = payload.coating_out_remarks ?? payload.remarks ?? card.coating_out_remarks;
+        updates.coating_status = 'OUT_SENT';
+        updates.status = 'ACTIVE';
+        autoNotes = autoNotes || `Coating OUT (${mode} — ${updates.coating_type}) | Slip/Challan: ${challanNo} | OUT Qty: ${outQty}`;
+        break;
+      }
 
       case 'COMPLETE_COATING':
-        assertStageUnlocked(card, 'COATING', 'Complete Coating');
+      case 'COATING_IN': {
+        assertStageUnlocked(card, 'COATING', 'Coating IN Entry');
+        if (action === 'COATING_IN' && card.coating_status !== 'OUT_SENT' && !card.coating_sent_at) {
+          const err = new Error('Record Coating OUT Entry (In-House / Vendor) before recording IN Entry.');
+          err.statusCode = 400;
+          throw err;
+        }
+        const inQty = Number(
+          payload.coating_in_qty ??
+            payload.coating_completed_qty ??
+            payload.in_qty ??
+            card.coating_out_qty ??
+            card.good_qty ??
+            card.quantity
+        );
         updates.coating_type = payload.coating_type || card.coating_type;
         updates.coating_batch_no = payload.coating_batch_no || card.coating_batch_no;
-        updates.coating_completed_qty = Number(payload.coating_completed_qty ?? card.good_qty ?? card.quantity);
-        if (payload.coating_cost != null) updates.coating_cost = roundMoney(payload.coating_cost);
+        updates.coating_in_qty = inQty;
+        updates.coating_completed_qty = inQty;
+        if (payload.coating_cost != null || payload.cost != null) {
+          updates.coating_cost = roundMoney(payload.coating_cost ?? payload.cost);
+        }
+        updates.coating_in_remarks = payload.coating_in_remarks ?? payload.remarks ?? card.coating_in_remarks;
         updates.coating_status = 'COMPLETED';
-        updates.coating_received_at = new Date();
+        updates.coating_received_at = payload.received_at ? new Date(payload.received_at) : new Date();
         toStage = 'FINAL_INSPECTION';
         updates.current_stage = toStage;
         updates.final_qc_status = 'PENDING';
         updates.status = 'ACTIVE';
+        autoNotes =
+          autoNotes ||
+          `Coating IN (${card.coating_mode}) | IN Qty: ${inQty}${updates.coating_batch_no ? ` | Batch: ${updates.coating_batch_no}` : ''}${updates.coating_cost ? ` | Cost: ₹${updates.coating_cost}` : ''}`;
         break;
+      }
+
+      case 'SKIP_COATING': {
+        assertStageUnlocked(card, 'COATING', 'Skip Coating');
+        updates.coating_required = false;
+        updates.coating_type = 'None';
+        updates.coating_status = 'SKIPPED';
+        toStage = 'FINAL_INSPECTION';
+        updates.current_stage = toStage;
+        updates.final_qc_status = 'PENDING';
+        updates.status = 'ACTIVE';
+        autoNotes = autoNotes || 'Coating marked Not Required (Skipped) → FINAL_INSPECTION';
+        break;
+      }
 
       case 'COMPLETE_MARKING': {
+        if (!isAdminUser(user)) {
+          const err = new Error('Access denied: Only Admin can complete Part Marking.');
+          err.statusCode = 403;
+          throw err;
+        }
         assertStageUnlocked(card, 'MARKING', 'Complete Marking');
         if (card.final_qc_status !== 'PASS') {
           const err = new Error('Stage-Gate Lock: Final Inspection must PASS before Marking is allowed.');
@@ -1230,18 +1636,68 @@ async function performStageAction(id, payload, user) {
         updates.marking_by = user?.id || null;
         updates.marking_status = 'COMPLETED';
         updates.marking_completed_at = new Date();
+
+        // Allow Admin to optionally assign Dispatch Operator right when completing Marking
+        if (payload.dispatch_operator_id) {
+          const opUser = await User.findByPk(payload.dispatch_operator_id, { transaction });
+          if (opUser && opUser.status === 'Active') {
+            updates.dispatch_operator_id = opUser.id;
+            updates.dispatch_assigned_at = new Date();
+            autoNotes =
+              autoNotes ||
+              `Marking completed (${serialFrom}..${serialTo}) & assigned to Dispatch Operator ${opUser.full_name} (@${opUser.username})`;
+          }
+        }
+
         toStage = 'DISPATCH_BILLING';
         updates.current_stage = toStage;
         updates.status = 'ACTIVE';
         break;
       }
 
-      case 'DISPATCH_AND_COMPLETE':
+      case 'ASSIGN_DISPATCH_OPERATOR': {
+        if (!isAdminUser(user)) {
+          const err = new Error('Access denied: Only Admin can assign a Dispatch Operator.');
+          err.statusCode = 403;
+          throw err;
+        }
+        if (['COMPLETED', 'SCRAPPED'].includes(card.status)) {
+          const err = new Error(`Cannot assign Dispatch Operator on ${card.status} Route Card.`);
+          err.statusCode = 400;
+          throw err;
+        }
+        const opId = payload.dispatch_operator_id ? Number(payload.dispatch_operator_id) : null;
+        if (!opId) {
+          updates.dispatch_operator_id = null;
+          updates.dispatch_assigned_at = null;
+          autoNotes = autoNotes || 'Dispatch Operator assignment cleared by Admin';
+        } else {
+          const opUser = await User.findByPk(opId, { transaction });
+          if (!opUser || opUser.status !== 'Active') {
+            const err = new Error('Selected Dispatch Operator not found or inactive.');
+            err.statusCode = 404;
+            throw err;
+          }
+          updates.dispatch_operator_id = opUser.id;
+          updates.dispatch_assigned_at = new Date();
+          autoNotes = autoNotes || `Assigned Dispatch Operator: ${opUser.full_name} (@${opUser.username})`;
+        }
+        break;
+      }
+
+      case 'DISPATCH_AND_COMPLETE': {
         assertStageUnlocked(card, 'DISPATCH_BILLING', 'Dispatch & Complete');
         if (card.marking_status !== 'COMPLETED') {
           const err = new Error('Stage-Gate Lock: Marking must be completed before Dispatch.');
           err.statusCode = 400;
           throw err;
+        }
+        if (!isAdminUser(user) && isDispatchOperatorUser(user)) {
+          if (!card.dispatch_operator_id || Number(card.dispatch_operator_id) !== Number(user?.id)) {
+            const err = new Error('Access denied: This Route Card is not assigned to you for dispatch.');
+            err.statusCode = 403;
+            throw err;
+          }
         }
         updates.invoice_id = payload.invoice_id || card.invoice_id;
         updates.invoice_no = payload.invoice_no || card.invoice_no;
@@ -1267,6 +1723,7 @@ async function performStageAction(id, payload, user) {
         updates.status = 'COMPLETED';
         dispatchedCardId = card.id;
         break;
+      }
 
       case 'HOLD':
         if (['COMPLETED', 'SCRAPPED'].includes(card.status)) {
@@ -1295,7 +1752,7 @@ async function performStageAction(id, payload, user) {
 
     await card.update(updates, { transaction });
     await recalculateActualCost(card, transaction);
-    await logStage(card.id, fromStage, toStage, action, payload.notes || null, user, transaction);
+    await logStage(card.id, fromStage, toStage, action, autoNotes, user, transaction);
 
     return card.id;
   });
@@ -1355,7 +1812,14 @@ async function getTraceability(id) {
       required: plain.heat_treatment_required,
       mode: plain.heat_treatment_mode,
       vendor: plain.heatTreatmentVendor?.vendor_name || null,
+      department: plain.heat_treatment_department || null,
       challan_no: plain.heat_treatment_challan_no,
+      out_qty: plain.heat_treatment_out_qty,
+      sent_at: plain.heat_treatment_sent_at,
+      out_remarks: plain.heat_treatment_out_remarks,
+      in_qty: plain.heat_treatment_in_qty,
+      returned_at: plain.heat_treatment_returned_at,
+      in_remarks: plain.heat_treatment_in_remarks,
       test_cert_no: plain.heat_treatment_cert_no,
       status: plain.heat_treatment_status,
       steps: (plain.heatTreatments || []).map((s) => ({
@@ -1363,12 +1827,28 @@ async function getTraceability(id) {
         process_name: s.process_name,
         enabled: s.enabled,
         status: s.status,
+        qty: s.qty || 0,
         target_hardness: s.target_hardness,
         actual_hardness: s.actual_hardness,
         temperature_c: s.temperature_c,
         batch_no: s.batch_no,
         completed_at: s.completed_at,
       })),
+    },
+    rusting: {
+      required: plain.rusting_required,
+      rusting_type: plain.rusting_type,
+      mode: plain.rusting_mode,
+      vendor: plain.rustingVendor?.vendor_name || null,
+      department: plain.rusting_department || null,
+      challan_no: plain.rusting_challan_no,
+      out_qty: plain.rusting_out_qty,
+      sent_at: plain.rusting_sent_at,
+      out_remarks: plain.rusting_out_remarks,
+      in_qty: plain.rusting_in_qty,
+      received_at: plain.rusting_received_at,
+      in_remarks: plain.rusting_in_remarks,
+      status: plain.rusting_status,
     },
     machining_operations: (plain.operationLogs || []).map((op) => ({
       stage: op.stage,
@@ -1384,12 +1864,19 @@ async function getTraceability(id) {
       output_qty: op.output_qty,
     })),
     coating: {
+      required: plain.coating_required,
       coating_type: plain.coating_type,
       mode: plain.coating_mode,
       vendor: plain.coatingVendor?.vendor_name || null,
+      department: plain.coating_department || null,
       challan_no: plain.coating_challan_no,
       batch_no: plain.coating_batch_no,
-      completed_qty: plain.coating_completed_qty,
+      out_qty: plain.coating_out_qty,
+      sent_at: plain.coating_sent_at,
+      out_remarks: plain.coating_out_remarks,
+      in_qty: plain.coating_in_qty || plain.coating_completed_qty,
+      received_at: plain.coating_received_at,
+      in_remarks: plain.coating_in_remarks,
       status: plain.coating_status,
     },
     quality_gates: (plain.qcLogs || []).map((q) => ({
@@ -1422,6 +1909,8 @@ async function getTraceability(id) {
       completed_at: plain.marking_completed_at,
     },
     dispatch_billing: {
+      dispatch_operator: plain.dispatchOperator?.full_name || null,
+      dispatch_assigned_at: plain.dispatch_assigned_at,
       packing_list_no: plain.packing_list_no,
       challan_no: plain.challan_no,
       gate_pass_no: plain.gate_pass_no,
@@ -1444,7 +1933,7 @@ async function getCostComparison(id) {
   const estimated = {
     rm_cost: roundMoney(est.material_cost || 0),
     heat_treatment_cost: roundMoney(est.heat_treatment_cost || 0),
-    roughing_cost: roundMoney(est.roughing_cost || 0),
+    rusting_cost: roundMoney(est.rusting_cost || est.roughing_cost || 0),
     cnc_cost: roundMoney(est.cnc_cost || 0),
     vmc_cost: roundMoney(est.vmc_cost || 0),
     coating_cost: roundMoney(est.coating_cost || 0),
@@ -1457,7 +1946,7 @@ async function getCostComparison(id) {
   const actual = {
     rm_cost: roundMoney(plain.rm_total_cost || 0),
     heat_treatment_cost: roundMoney(plain.heat_treatment_cost || 0),
-    roughing_cost: roundMoney(plain.roughing_cost || 0),
+    rusting_cost: roundMoney(plain.rusting_cost || plain.roughing_cost || 0),
     cnc_cost: roundMoney(plain.cnc_cost || 0),
     vmc_cost: roundMoney(plain.vmc_cost || 0),
     coating_cost: roundMoney(plain.coating_cost || 0),
@@ -1480,14 +1969,11 @@ async function getCostComparison(id) {
     rework_qty: plain.rework_qty,
     rejected_qty: plain.rejected_qty,
     machining_hours: {
-      roughing_mins: Number(plain.roughing_run_time_mins || 0),
       cnc_mins: Number(plain.cnc_run_time_mins || 0),
       vmc_mins: Number(plain.vmc_run_time_mins || 0),
       total_hours: Number(
         (
-          (Number(plain.roughing_run_time_mins || 0) +
-            Number(plain.cnc_run_time_mins || 0) +
-            Number(plain.vmc_run_time_mins || 0)) /
+          (Number(plain.cnc_run_time_mins || 0) + Number(plain.vmc_run_time_mins || 0)) /
           60
         ).toFixed(2)
       ),
@@ -1520,9 +2006,503 @@ async function listScrapLogs(filters = {}) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Process IN / OUT Stock Ledger (Heat Treatment, Rusting, Coating)
+// Supports partial OUT dispatches, partial IN receipts, live pending outside balance,
+// In-House vs Outsourced Vendor tracking, and optional stage completion.
+// ---------------------------------------------------------------------------
+const PROCESS_CONFIG = {
+  HEAT_TREATMENT: {
+    label: 'Heat Treatment',
+    reqField: 'heat_treatment_required',
+    modeField: 'heat_treatment_mode',
+    vendorField: 'heat_treatment_vendor_id',
+    deptField: 'heat_treatment_department',
+    challanField: 'heat_treatment_challan_no',
+    outQtyField: 'heat_treatment_out_qty',
+    inQtyField: 'heat_treatment_in_qty',
+    sentAtField: 'heat_treatment_sent_at',
+    receivedAtField: 'heat_treatment_returned_at',
+    costField: 'heat_treatment_cost',
+    statusField: 'heat_treatment_status',
+    outRemarksField: 'heat_treatment_out_remarks',
+    inRemarksField: 'heat_treatment_in_remarks',
+    certField: 'heat_treatment_cert_no',
+    vendorPrefix: 'HT-CHL',
+    inHousePrefix: 'HT-INT',
+    defaultDept: 'In-House Heat Treat Furnace',
+  },
+  RUSTING: {
+    label: 'Rusting',
+    reqField: 'rusting_required',
+    modeField: 'rusting_mode',
+    vendorField: 'rusting_vendor_id',
+    deptField: 'rusting_department',
+    typeField: 'rusting_type',
+    challanField: 'rusting_challan_no',
+    outQtyField: 'rusting_out_qty',
+    inQtyField: 'rusting_in_qty',
+    sentAtField: 'rusting_sent_at',
+    receivedAtField: 'rusting_received_at',
+    costField: 'rusting_cost',
+    statusField: 'rusting_status',
+    outRemarksField: 'rusting_out_remarks',
+    inRemarksField: 'rusting_in_remarks',
+    vendorPrefix: 'RS-CHL',
+    inHousePrefix: 'RS-INT',
+    defaultDept: 'In-House Anti-Rust Bay',
+  },
+  COATING: {
+    label: 'Coating',
+    reqField: 'coating_required',
+    modeField: 'coating_mode',
+    vendorField: 'coating_vendor_id',
+    deptField: 'coating_department',
+    typeField: 'coating_type',
+    challanField: 'coating_challan_no',
+    outQtyField: 'coating_out_qty',
+    inQtyField: 'coating_in_qty',
+    completedQtyField: 'coating_completed_qty',
+    sentAtField: 'coating_sent_at',
+    receivedAtField: 'coating_received_at',
+    costField: 'coating_cost',
+    statusField: 'coating_status',
+    outRemarksField: 'coating_out_remarks',
+    inRemarksField: 'coating_in_remarks',
+    certField: 'coating_batch_no',
+    vendorPrefix: 'CT-CHL',
+    inHousePrefix: 'CT-INT',
+    defaultDept: 'In-House Coating Shop',
+  },
+};
+
+async function recordProcessMovement(cardId, payload, user) {
+  const processType = String(payload.process_type || '').toUpperCase();
+  const direction = String(payload.direction || '').toUpperCase();
+  const cfg = PROCESS_CONFIG[processType];
+
+  if (!cfg) {
+    const err = new Error('Invalid process_type. Allowed: HEAT_TREATMENT, RUSTING, COATING');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!['OUT', 'IN'].includes(direction)) {
+    const err = new Error('Invalid direction. Allowed: OUT, IN');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const updatedId = await sequelize.transaction(async (transaction) => {
+    const card = await RouteCard.findByPk(cardId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!card) {
+      const err = new Error('Route card not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const existing = await RouteCardProcessMovement.findAll({
+      where: { route_card_id: card.id, process_type: processType },
+      order: [['id', 'ASC']],
+      transaction,
+    });
+
+    const prevOut = existing.filter((m) => m.direction === 'OUT').reduce((s, m) => s + Number(m.quantity || 0), 0);
+    const prevIn = existing.filter((m) => m.direction === 'IN').reduce((s, m) => s + Number(m.quantity || 0), 0);
+    const prevShort = existing
+      .filter((m) => m.direction === 'IN')
+      .reduce((s, m) => s + Number(m.short_or_damaged_qty || 0), 0);
+    const prevPendingOutside = Math.max(0, prevOut - prevIn - prevShort);
+
+    const isLateInSettlement = direction === 'IN' && prevPendingOutside > 0 && card.current_stage !== processType;
+
+    if (!isLateInSettlement) {
+      assertStageUnlocked(card, processType, `${cfg.label} ${direction} Entry`);
+      if (processType === 'HEAT_TREATMENT' && card.rm_qc_status !== 'PASS') {
+        const err = new Error('Stage-Gate Lock: RM QC must PASS before Heat Treatment OUT/IN entry.');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
+    const qty = Math.max(0, parseInt(payload.quantity ?? (direction === 'IN' ? prevPendingOutside : card.good_qty - prevOut || card.good_qty), 10) || 0);
+    const shortQty = direction === 'IN' ? Math.max(0, parseInt(payload.short_or_damaged_qty || 0, 10) || 0) : 0;
+
+    if (qty <= 0 && shortQty <= 0) {
+      const err = new Error(`Please enter a valid ${direction} quantity greater than 0.`);
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (direction === 'OUT') {
+      const availableInShop = Math.max(0, Number(card.good_qty || card.quantity || 0) - prevOut);
+      if (!payload.allow_reprocess && qty > availableInShop) {
+        const err = new Error(
+          `Cannot send ${qty} pcs OUT for ${cfg.label} — only ${availableInShop} pcs remaining in shop (Good Qty: ${card.good_qty}, Already Sent OUT: ${prevOut}).`
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
+    if (direction === 'IN') {
+      if (prevPendingOutside <= 0 && !card[cfg.sentAtField]) {
+        const err = new Error(`Record ${cfg.label} OUT Entry (In-House / Vendor) before recording IN Entry.`);
+        err.statusCode = 400;
+        throw err;
+      }
+      if (prevOut > 0 && qty + shortQty > prevPendingOutside) {
+        const err = new Error(
+          `Cannot receive ${qty + shortQty} pcs IN when only ${prevPendingOutside} pcs are pending outside for ${cfg.label}.`
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+
+    const mode = String(payload.mode || card[cfg.modeField] || (processType === 'COATING' ? 'VENDOR' : 'IN_HOUSE')).toUpperCase();
+    const resolvedVendorId = mode === 'VENDOR' ? (payload.vendor_id || card[cfg.vendorField] || null) : null;
+    let partyName = payload.vendor_or_dept_name || payload.department || null;
+
+    if (mode === 'VENDOR' && resolvedVendorId) {
+      const v = await VendorMaster.findByPk(resolvedVendorId, { attributes: ['id', 'vendor_name'], transaction });
+      if (v) partyName = v.vendor_name;
+    }
+    if (!partyName) {
+      partyName = mode === 'IN_HOUSE' ? (card[cfg.deptField] || cfg.defaultDept) : 'Outsourced Vendor';
+    }
+
+    const prefix = mode === 'IN_HOUSE' ? cfg.inHousePrefix : cfg.vendorPrefix;
+    const challanNo =
+      payload.challan_no ||
+      (direction === 'IN' && card[cfg.challanField]
+        ? card[cfg.challanField]
+        : await generateCode(RouteCardProcessMovement, 'challan_no', prefix, transaction));
+
+    const moveDate = payload.movement_date ? new Date(payload.movement_date) : new Date();
+    const costAmt = roundMoney(payload.cost || 0);
+    const subType = payload.sub_type || (cfg.typeField ? card[cfg.typeField] : null) || null;
+
+    await RouteCardProcessMovement.create(
+      {
+        route_card_id: card.id,
+        process_type: processType,
+        direction,
+        mode,
+        vendor_id: resolvedVendorId,
+        vendor_or_dept_name: partyName,
+        sub_type: subType,
+        challan_no: challanNo,
+        quantity: qty,
+        short_or_damaged_qty: shortQty,
+        movement_date: moveDate,
+        expected_return_date: payload.expected_return_date || null,
+        vehicle_or_carrier: payload.vehicle_or_carrier || null,
+        test_cert_or_batch_no: payload.test_cert_or_batch_no || null,
+        cost: costAmt,
+        remarks: payload.remarks || (isLateInSettlement ? 'Late return settlement for pending outside stock' : null),
+        performed_by: user?.id || null,
+        performed_by_name: user?.full_name || user?.username || 'System',
+      },
+      { transaction }
+    );
+
+    const newOutTotal = prevOut + (direction === 'OUT' ? qty : 0);
+    const newInTotal = prevIn + (direction === 'IN' ? qty : 0);
+    const newShortTotal = prevShort + shortQty;
+    const newPendingOutside = Math.max(0, newOutTotal - newInTotal - newShortTotal);
+    const totalProcessCost = roundMoney(
+      existing.reduce((s, m) => s + Number(m.cost || 0), 0) + costAmt
+    );
+
+    const updates = {
+      [cfg.reqField]: true,
+      [cfg.modeField]: mode,
+      [cfg.vendorField]: resolvedVendorId,
+      [cfg.deptField]: mode === 'IN_HOUSE' ? partyName : card[cfg.deptField],
+      [cfg.challanField]: challanNo,
+      [cfg.outQtyField]: newOutTotal,
+      [cfg.inQtyField]: newInTotal,
+      [cfg.costField]: Math.max(totalProcessCost, Number(card[cfg.costField] || 0)),
+    };
+
+    if (!isLateInSettlement) {
+      updates.status = 'ACTIVE';
+    }
+
+    if (cfg.typeField && subType) updates[cfg.typeField] = subType;
+    if (cfg.completedQtyField) updates[cfg.completedQtyField] = newInTotal;
+    if (cfg.certField && payload.test_cert_or_batch_no) updates[cfg.certField] = payload.test_cert_or_batch_no;
+
+    if (direction === 'OUT') {
+      updates[cfg.sentAtField] = moveDate;
+      if (payload.remarks) updates[cfg.outRemarksField] = payload.remarks;
+      updates[cfg.statusField] = 'OUT_SENT';
+    } else {
+      updates[cfg.receivedAtField] = moveDate;
+      if (payload.remarks) updates[cfg.inRemarksField] = payload.remarks;
+      if (shortQty > 0 && !isLateInSettlement) {
+        updates.good_qty = Math.max(0, Number(card.good_qty || card.quantity) - shortQty);
+        updates.rejected_qty = Number(card.rejected_qty || 0) + shortQty;
+      }
+
+      // Log QC inspection & Scrap when Rusting/Coating operator inspects returned/processed pieces
+      if (!isLateInSettlement && (payload.record_qc === true || shortQty > 0)) {
+        const qcDecision = qty > 0 ? 'PASS' : 'REJECT';
+        const qcLog = await RouteCardQCLog.create(
+          {
+            route_card_id: card.id,
+            qc_gate: `${processType}_QC`,
+            decision: qcDecision,
+            action_taken: shortQty > 0 && qty === 0 ? 'SCRAP' : 'PROCEED',
+            inspected_qty: qty + shortQty,
+            passed_qty: qty,
+            rework_qty: 0,
+            rejected_qty: shortQty,
+            defect_reason: shortQty > 0 ? (payload.defect_reason || payload.remarks || `${cfg.label} QC rejection`) : null,
+            dimension_notes: payload.remarks || `${cfg.label} QC verified`,
+            inspector_id: user?.id || null,
+            inspector_name: user?.full_name || user?.username || 'Operator',
+            inspected_at: moveDate,
+          },
+          { transaction }
+        );
+
+        if (shortQty > 0) {
+          const unitEstCost =
+            Number(card.quantity || 1) > 0
+              ? Number(card.estimated_total_cost || card.rm_total_cost || 0) / Number(card.quantity)
+              : 0;
+          const addedScrapCost = roundMoney(shortQty * unitEstCost);
+          updates.rework_scrap_cost = roundMoney(Number(card.rework_scrap_cost || 0) + addedScrapCost);
+
+          await RouteCardScrapLog.create(
+            {
+              route_card_id: card.id,
+              qc_log_id: qcLog.id,
+              stage: `${processType}_QC`,
+              rejected_qty: shortQty,
+              scrap_weight_kg: 0,
+              scrap_cost: addedScrapCost,
+              defect_category: `${cfg.label} Quality / Damage`,
+              defect_reason: payload.defect_reason || payload.remarks || `Rejected during ${cfg.label} IN QC`,
+              disposition: 'SCRAP',
+              logged_by: user?.id || null,
+              logged_by_name: user?.full_name || user?.username || 'Operator',
+              logged_at: moveDate,
+            },
+            { transaction }
+          );
+        }
+      }
+    }
+
+    // Determine whether to complete the stage & move to next stage (only if currently at this stage)
+    let toStage = card.current_stage;
+    const shouldCompleteStage =
+      !isLateInSettlement &&
+      direction === 'IN' &&
+      (payload.complete_stage === true || (payload.complete_stage !== false && newPendingOutside === 0));
+
+    if (shouldCompleteStage) {
+      updates[cfg.statusField] = 'COMPLETED';
+      if (processType === 'HEAT_TREATMENT') {
+        await RouteCardHeatTreatment.update(
+          { status: 'COMPLETED', completed_at: moveDate, returned_at: moveDate },
+          { where: { route_card_id: card.id, enabled: true, status: { [Op.in]: ['PENDING', 'IN_PROGRESS'] } }, transaction }
+        );
+      }
+      const nextCardState = { ...card.get({ plain: true }), ...updates };
+      toStage = getNextStage(processType, nextCardState) || 'FINAL_INSPECTION';
+      updates.current_stage = toStage;
+      if (toStage === 'FINAL_INSPECTION') updates.final_qc_status = 'PENDING';
+    } else if (direction === 'IN' && !isLateInSettlement) {
+      updates[cfg.statusField] = newPendingOutside > 0 ? 'OUT_SENT' : 'IN_PROGRESS';
+    } else if (isLateInSettlement && newPendingOutside === 0) {
+      updates[cfg.statusField] = 'COMPLETED';
+    }
+
+    await card.update(updates, { transaction });
+    await recalculateActualCost(card, transaction);
+
+    await logStage(
+      card.id,
+      card.current_stage,
+      toStage,
+      isLateInSettlement ? `${processType}_LATE_IN_SETTLEMENT` : `${processType}_${direction}`,
+      `${cfg.label} ${direction}${isLateInSettlement ? ' (Late Return Settlement)' : ''} (${mode} — ${partyName}) | Qty: ${qty} Nos${shortQty ? ` (Short/Dmg: ${shortQty})` : ''} | Slip/Challan: ${challanNo}${newPendingOutside > 0 ? ` | Still Outside: ${newPendingOutside} Nos` : ' | Balance Cleared'}${payload.remarks ? ` | ${payload.remarks}` : ''}`,
+      user,
+      transaction
+    );
+
+    return card.id;
+  });
+
+  return getRouteCardById(updatedId);
+}
+
+async function listProcessMovements(filters = {}) {
+  const allRows = await RouteCardProcessMovement.findAll({
+    include: [
+      {
+        model: RouteCard,
+        as: 'routeCard',
+        attributes: ['id', 'route_card_no', 'part_name', 'part_number', 'material_grade', 'customer_name', 'current_stage', 'status', 'quantity', 'good_qty'],
+        include: [{ model: Customer, as: 'customer', attributes: ['id', 'company_name'], required: false }],
+        required: false,
+      },
+      {
+        model: VendorMaster,
+        as: 'vendor',
+        attributes: ['id', 'vendor_name', 'mobile'],
+        required: false,
+      },
+    ],
+    order: [['movement_date', 'DESC'], ['id', 'DESC']],
+  });
+
+  const buildBalances = (sourceRows) => {
+    const map = new Map();
+    const nowMs = Date.now();
+
+    for (const m of sourceRows) {
+      const key = `${m.route_card_id}:${m.process_type}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          route_card_id: m.route_card_id,
+          route_card_no: m.routeCard?.route_card_no || `RC #${m.route_card_id}`,
+          part_name: m.routeCard?.part_name || '—',
+          part_number: m.routeCard?.part_number || null,
+          material_grade: m.routeCard?.material_grade || null,
+          customer_name: m.routeCard?.customer?.company_name || m.routeCard?.customer_name || '—',
+          current_stage: m.routeCard?.current_stage || '—',
+          card_status: m.routeCard?.status || 'ACTIVE',
+          process_type: m.process_type,
+          process_label: PROCESS_CONFIG[m.process_type]?.label || m.process_type,
+          mode: m.mode,
+          vendor_id: m.vendor_id,
+          party_name: m.vendor?.vendor_name || m.vendor_or_dept_name || '—',
+          sub_type: m.sub_type || null,
+          last_challan_no: m.challan_no || null,
+          total_out_qty: 0,
+          total_in_qty: 0,
+          total_short_qty: 0,
+          pending_outside_qty: 0,
+          last_out_date: null,
+          last_in_date: null,
+          expected_return_date: null,
+          days_outside: 0,
+          total_cost: 0,
+        });
+      }
+      const b = map.get(key);
+      b.total_cost = roundMoney(b.total_cost + Number(m.cost || 0));
+      if (m.direction === 'OUT') {
+        b.total_out_qty += Number(m.quantity || 0);
+        if (!b.last_out_date || new Date(m.movement_date) > new Date(b.last_out_date)) {
+          b.last_out_date = m.movement_date;
+          b.last_challan_no = m.challan_no || b.last_challan_no;
+          b.mode = m.mode;
+          b.party_name = m.vendor?.vendor_name || m.vendor_or_dept_name || b.party_name;
+        }
+        if (m.expected_return_date && !b.expected_return_date) {
+          b.expected_return_date = m.expected_return_date;
+        }
+      } else {
+        b.total_in_qty += Number(m.quantity || 0);
+        b.total_short_qty += Number(m.short_or_damaged_qty || 0);
+        if (!b.last_in_date || new Date(m.movement_date) > new Date(b.last_in_date)) {
+          b.last_in_date = m.movement_date;
+        }
+      }
+    }
+
+    return Array.from(map.values())
+      .map((b) => {
+        b.pending_outside_qty = Math.max(0, b.total_out_qty - b.total_in_qty - b.total_short_qty);
+        if (b.pending_outside_qty > 0 && b.last_out_date) {
+          b.days_outside = Math.max(0, Math.floor((nowMs - new Date(b.last_out_date).getTime()) / (1000 * 60 * 60 * 24)));
+        }
+        return b;
+      })
+      .sort((a, b) => b.pending_outside_qty - a.pending_outside_qty || b.route_card_id - a.route_card_id);
+  };
+
+  // Global factory-wide summary across ALL processes (never zeroed by dropdown filters!)
+  const globalBalances = buildBalances(allRows);
+  const summary = {
+    heat_treatment_outside_pcs: 0,
+    heat_treatment_outside_jobs: 0,
+    rusting_outside_pcs: 0,
+    rusting_outside_jobs: 0,
+    coating_outside_pcs: 0,
+    coating_outside_jobs: 0,
+    total_outside_pcs: 0,
+    total_outside_jobs: 0,
+  };
+  for (const b of globalBalances) {
+    if (b.pending_outside_qty > 0) {
+      summary.total_outside_pcs += b.pending_outside_qty;
+      summary.total_outside_jobs += 1;
+      if (b.process_type === 'HEAT_TREATMENT') {
+        summary.heat_treatment_outside_pcs += b.pending_outside_qty;
+        summary.heat_treatment_outside_jobs += 1;
+      } else if (b.process_type === 'RUSTING') {
+        summary.rusting_outside_pcs += b.pending_outside_qty;
+        summary.rusting_outside_jobs += 1;
+      } else if (b.process_type === 'COATING') {
+        summary.coating_outside_pcs += b.pending_outside_qty;
+        summary.coating_outside_jobs += 1;
+      }
+    }
+  }
+
+  // Apply user filters to table rows
+  const reqProc = filters.process_type && PROCESS_CONFIG[String(filters.process_type).toUpperCase()] ? String(filters.process_type).toUpperCase() : null;
+  const reqMode = filters.mode && ['IN_HOUSE', 'VENDOR'].includes(String(filters.mode).toUpperCase()) ? String(filters.mode).toUpperCase() : null;
+  const reqDir = filters.direction && ['OUT', 'IN'].includes(String(filters.direction).toUpperCase()) ? String(filters.direction).toUpperCase() : null;
+  const reqVendor = filters.vendor_id ? Number(filters.vendor_id) : null;
+  const reqRc = filters.route_card_id ? Number(filters.route_card_id) : null;
+  const searchTerm = String(filters.search || '').trim().toLowerCase();
+
+  const filteredRows = allRows.filter((r) => {
+    if (reqProc && r.process_type !== reqProc) return false;
+    if (reqMode && r.mode !== reqMode) return false;
+    if (reqDir && r.direction !== reqDir) return false;
+    if (reqVendor && Number(r.vendor_id) !== reqVendor) return false;
+    if (reqRc && Number(r.route_card_id) !== reqRc) return false;
+    if (searchTerm) {
+      const hay = [
+        r.challan_no,
+        r.vendor_or_dept_name,
+        r.sub_type,
+        r.test_cert_or_batch_no,
+        r.routeCard?.route_card_no,
+        r.routeCard?.part_name,
+        r.routeCard?.customer?.company_name || r.routeCard?.customer_name,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(searchTerm)) return false;
+    }
+    return true;
+  });
+
+  const filteredBalances = buildBalances(filteredRows);
+  const onlyPending = ['true', '1'].includes(String(filters.only_pending || '').toLowerCase());
+  const outsideBalances = onlyPending ? filteredBalances.filter((b) => b.pending_outside_qty > 0) : filteredBalances;
+
+  return {
+    summary,
+    outside_balances: outsideBalances,
+    movements: filteredRows,
+  };
+}
+
 module.exports = {
   getWorkflowMeta,
   getSummary,
+  listDispatchOperators,
   listRouteCards,
   getRouteCardById,
   createRouteCard,
@@ -1539,4 +2519,6 @@ module.exports = {
   getTraceability,
   getCostComparison,
   listScrapLogs,
+  recordProcessMovement,
+  listProcessMovements,
 };

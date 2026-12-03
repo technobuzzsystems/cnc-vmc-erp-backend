@@ -165,11 +165,11 @@ async function generateQuotationPdf(inquiryId) {
     drawSectionTitle(doc, 'Cost Breakdown & Quoted Price');
     const costRows = [
       ['Raw Material', `${latestEst.rm_weight_kg || 0} kg @ ${fmtMoney(latestEst.rm_rate_per_kg)}/kg`, fmtMoney(latestEst.material_cost)],
-      ['Heat Treatment (5-Stage)', 'Thermal processing / Job-Work', fmtMoney(latestEst.heat_treatment_cost)],
-      ['Roughing Machining', `${latestEst.roughing_hours || 0} hrs @ ${fmtMoney(latestEst.roughing_rate)}/hr`, fmtMoney(latestEst.roughing_cost)],
+      ['Heat Treatment (Optional)', 'In-House / Outsourced Thermal Process', fmtMoney(latestEst.heat_treatment_cost)],
+      ['Rusting (Optional)', 'Anti-Rust / De-Rusting / Pickling', fmtMoney(latestEst.rusting_cost || latestEst.roughing_cost)],
       ['CNC Machining', `${latestEst.cnc_hours || 0} hrs @ ${fmtMoney(latestEst.cnc_rate)}/hr`, fmtMoney(latestEst.cnc_cost)],
       ['VMC Machining', `${latestEst.vmc_hours || 0} hrs @ ${fmtMoney(latestEst.vmc_rate)}/hr`, fmtMoney(latestEst.vmc_cost)],
-      ['Surface Coating', 'In-House / Outsourced Finishing', fmtMoney(latestEst.coating_cost)],
+      ['Surface Coating (Optional)', 'In-House / Outsourced Finishing', fmtMoney(latestEst.coating_cost)],
       ['Part Marking & Traceability', 'Laser / QR / Serial Marking', fmtMoney(latestEst.marking_cost)],
       ['Overheads', 'Shop-floor & Quality Overheads', fmtMoney(latestEst.overhead_cost)],
     ];
@@ -217,7 +217,7 @@ async function generateRouteCardPdf(routeCardId) {
       ['Current Stage / Status', `${plain.current_stage} (${plain.status})`],
     ]);
 
-    drawSectionTitle(doc, 'Stage 3 — Raw Material & Incoming QC');
+    drawSectionTitle(doc, 'Stage 2 — Raw Material & Incoming QC');
     drawKeyValueGrid(doc, [
       ['Material Grade', plain.material_grade || plain.rmStock?.grade || '—'],
       ['Heat Number', plain.rm_heat_number || '—'],
@@ -227,23 +227,43 @@ async function generateRouteCardPdf(routeCardId) {
       ['RM QC Status', plain.rm_qc_status],
     ]);
 
-    drawSectionTitle(doc, 'Stage 4 — Heat Treatment (5 Sub-Processes)');
-    const htRows = (plain.heatTreatments || []).map((s) => [
-      `#${s.step_order} ${s.process_name}`,
-      s.enabled ? s.status : 'SKIPPED',
-      s.temperature_c || '—',
-      s.target_hardness || '—',
-      s.actual_hardness || '—',
-      s.batch_no || plain.heat_treatment_challan_no || '—',
+    drawSectionTitle(doc, 'Stage 3 — Heat Treatment (Optional • In/Out Tracking)');
+    drawKeyValueGrid(doc, [
+      ['Required / Mode', plain.heat_treatment_required ? `YES (${plain.heat_treatment_mode})` : 'NO (SKIPPED)'],
+      ['Vendor / Dept', plain.heatTreatmentVendor?.vendor_name || plain.heat_treatment_department || '—'],
+      ['OUT Qty / Date', `${plain.heat_treatment_out_qty || 0} Nos | ${fmtDate(plain.heat_treatment_sent_at)}`],
+      ['IN Qty / Date', `${plain.heat_treatment_in_qty || 0} Nos | ${fmtDate(plain.heat_treatment_returned_at)}`],
+      ['Challan / Slip No', plain.heat_treatment_challan_no || '—'],
+      ['HT Status / Cert', `${plain.heat_treatment_status} | ${plain.heat_treatment_cert_no || '—'}`],
     ]);
-    drawSimpleTable(
-      doc,
-      ['Sub-Process', 'Status', 'Temp (°C)', 'Target HRC', 'Actual HRC', 'Batch / Challan'],
-      htRows.length ? htRows : [['N/A', 'SKIPPED', '—', '—', '—', '—']],
-      [135, 70, 65, 75, 75, 95]
-    );
+    if (plain.heat_treatment_required) {
+      const htRows = (plain.heatTreatments || []).map((s) => [
+        `#${s.step_order} ${s.process_name}`,
+        s.enabled ? s.status : 'SKIPPED',
+        s.temperature_c || '—',
+        s.target_hardness || '—',
+        s.actual_hardness || '—',
+        s.batch_no || plain.heat_treatment_challan_no || '—',
+      ]);
+      drawSimpleTable(
+        doc,
+        ['Sub-Process', 'Status', 'Temp (°C)', 'Target HRC', 'Actual HRC', 'Batch / Challan'],
+        htRows.length ? htRows : [['N/A', 'SKIPPED', '—', '—', '—', '—']],
+        [135, 70, 65, 75, 75, 95]
+      );
+    }
 
-    drawSectionTitle(doc, 'Stages 5, 6, 7 — Machining Operation Logs (Roughing / CNC / VMC)');
+    drawSectionTitle(doc, 'Stage 4 — Rusting (Optional • In/Out Tracking)');
+    drawKeyValueGrid(doc, [
+      ['Required / Type', plain.rusting_required ? `YES (${plain.rusting_type || 'Anti-Rust'})` : 'NO (SKIPPED)'],
+      ['Mode / Party', plain.rusting_required ? `${plain.rusting_mode} — ${plain.rustingVendor?.vendor_name || plain.rusting_department || 'In-House'}` : '—'],
+      ['OUT Qty / Date', plain.rusting_required ? `${plain.rusting_out_qty || 0} Nos | ${fmtDate(plain.rusting_sent_at)}` : '—'],
+      ['IN Qty / Date', plain.rusting_required ? `${plain.rusting_in_qty || 0} Nos | ${fmtDate(plain.rusting_received_at)}` : '—'],
+      ['Challan / Slip No', plain.rusting_challan_no || '—'],
+      ['Rusting Status', plain.rusting_status],
+    ]);
+
+    drawSectionTitle(doc, 'Stages 5 & 6 — Machining Operation Logs (CNC / VMC)');
     const opRows = (plain.operationLogs || []).map((op) => [
       `${op.stage}${op.is_rework ? ' (RW)' : ''}`,
       op.machine_name || '—',
@@ -274,9 +294,10 @@ async function generateRouteCardPdf(routeCardId) {
       [115, 75, 105, 125, 95]
     );
 
-    drawSectionTitle(doc, 'Stages 8-11 — Coating, Marking & Dispatch');
+    drawSectionTitle(doc, 'Stages 7-10 — Coating (Optional • In/Out), Marking & Dispatch');
     drawKeyValueGrid(doc, [
-      ['Coating', `${plain.coating_type || 'None'} (${plain.coating_status})`],
+      ['Coating Required / Type', plain.coating_required ? `YES — ${plain.coating_type || 'Coating'} (${plain.coating_mode})` : 'NO (SKIPPED)'],
+      ['Coating OUT / IN', plain.coating_required ? `OUT ${plain.coating_out_qty || 0} (${fmtDate(plain.coating_sent_at)}) / IN ${plain.coating_in_qty || plain.coating_completed_qty || 0} (${fmtDate(plain.coating_received_at)})` : '—'],
       ['Final Inspection Cert', plain.final_inspection_cert_no || '—'],
       ['Marking Type', `${plain.marking_type || '—'} (${plain.marking_status})`],
       ['Serial Range', plain.marking_serial_from ? `${plain.marking_serial_from} to ${plain.marking_serial_to}` : '—'],
@@ -291,47 +312,80 @@ async function generateRouteCardPdf(routeCardId) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Stage 4 / 8: Outsourced Job-Work Challan PDF (Heat Treatment or Coating)
+// 3. Stage 3 / 4 / 7: In-House / Outsourced Job-Work Challan PDF (Heat Treatment, Rusting, Coating)
 // ---------------------------------------------------------------------------
 async function generateJobWorkChallanPdf(routeCardId, type = 'heat_treatment') {
   const card = await routeCardService.getRouteCardById(routeCardId);
   const plain = card.get({ plain: true });
-  const isCoating = String(type).toLowerCase() === 'coating';
+  const normType = String(type || 'heat_treatment').toLowerCase();
+  const isCoating = normType === 'coating';
+  const isRusting = normType === 'rusting';
+
   const challanNo = isCoating
     ? plain.coating_challan_no || `CT-CHL-${plain.route_card_no}`
+    : isRusting
+    ? plain.rusting_challan_no || `RS-CHL-${plain.route_card_no}`
     : plain.heat_treatment_challan_no || `HT-CHL-${plain.route_card_no}`;
-  const vendor = isCoating ? plain.coatingVendor : plain.heatTreatmentVendor;
+
+  const mode = isCoating ? plain.coating_mode : isRusting ? plain.rusting_mode : plain.heat_treatment_mode;
+  const vendor = isCoating ? plain.coatingVendor : isRusting ? plain.rustingVendor : plain.heatTreatmentVendor;
+  const dept = isCoating ? plain.coating_department : isRusting ? plain.rusting_department : plain.heat_treatment_department;
+  const sentAt = isCoating ? plain.coating_sent_at : isRusting ? plain.rusting_sent_at : plain.heat_treatment_sent_at;
+  const receivedAt = isCoating ? plain.coating_received_at : isRusting ? plain.rusting_received_at : plain.heat_treatment_returned_at;
+  const outQty = isCoating
+    ? plain.coating_out_qty || plain.good_qty || plain.quantity
+    : isRusting
+    ? plain.rusting_out_qty || plain.good_qty || plain.quantity
+    : plain.heat_treatment_out_qty || plain.good_qty || plain.quantity;
+  const inQty = isCoating
+    ? plain.coating_in_qty || plain.coating_completed_qty || 0
+    : isRusting
+    ? plain.rusting_in_qty || 0
+    : plain.heat_treatment_in_qty || 0;
+
+  const title = isCoating
+    ? mode === 'IN_HOUSE' ? 'COATING IN-HOUSE TRANSFER SLIP' : 'COATING JOB-WORK CHALLAN'
+    : isRusting
+    ? mode === 'IN_HOUSE' ? 'RUSTING IN-HOUSE TRANSFER SLIP' : 'RUSTING JOB-WORK CHALLAN'
+    : mode === 'IN_HOUSE' ? 'HEAT TREAT IN-HOUSE SLIP' : 'HEAT TREAT JOB-WORK CHALLAN';
 
   const buffer = await buildPdfBuffer((doc) => {
-    drawHeader(
-      doc,
-      isCoating ? 'COATING JOB-WORK CHALLAN' : 'HEAT TREATMENT JOB-WORK CHALLAN',
-      challanNo,
-      isCoating ? plain.coating_sent_at : plain.heat_treatment_sent_at
-    );
+    drawHeader(doc, title, challanNo, sentAt);
 
-    drawSectionTitle(doc, 'Vendor & Job Details');
+    drawSectionTitle(doc, 'Movement (IN / OUT) & Party Details');
     drawKeyValueGrid(doc, [
-      ['Vendor Name', vendor?.vendor_name || 'Outsourced Vendor'],
+      ['Process Mode', mode === 'IN_HOUSE' ? 'IN-HOUSE DEPARTMENT' : 'OUTSOURCED VENDOR'],
+      ['Vendor / Dept', vendor?.vendor_name || dept || (mode === 'IN_HOUSE' ? 'In-House Shop' : 'Outsourced Vendor')],
       ['Vendor GSTIN', vendor?.gst_number || '—'],
-      ['Vendor Contact', vendor?.contact_person || vendor?.mobile || '—'],
+      ['Contact', vendor?.contact_person || vendor?.mobile || '—'],
       ['Route Card No', plain.route_card_no],
       ['Part Name / No', `${plain.part_name} (${plain.part_number || '—'})`],
       ['Material Grade', plain.material_grade || '—'],
       ['RM Heat No', plain.rm_heat_number || '—'],
-      ['Quantity Sent', `${plain.good_qty || plain.quantity} Nos`],
+      ['OUT Entry (Sent)', `${outQty} Nos on ${fmtDate(sentAt)}`],
+      ['IN Entry (Received)', inQty ? `${inQty} Nos on ${fmtDate(receivedAt)}` : 'Pending Return / Receipt'],
+      ['Pending Outside Qty', `${Math.max(0, Number(outQty || 0) - Number(inQty || 0))} Nos`],
+      ['Balance Status', Math.max(0, Number(outQty || 0) - Number(inQty || 0)) > 0 ? 'PENDING RETURN' : 'SETTLED'],
     ]);
 
     if (isCoating) {
-      drawSectionTitle(doc, 'Surface Treatment Specification');
+      drawSectionTitle(doc, 'Surface Coating Specification');
       drawKeyValueGrid(doc, [
         ['Coating Type', plain.coating_type || '—'],
         ['Batch No', plain.coating_batch_no || '—'],
-        ['Sent Date', fmtDate(plain.coating_sent_at)],
-        ['Received Date', fmtDate(plain.coating_received_at)],
+        ['OUT Remarks', plain.coating_out_remarks || '—'],
+        ['IN Remarks', plain.coating_in_remarks || '—'],
+      ]);
+    } else if (isRusting) {
+      drawSectionTitle(doc, 'Rusting Treatment Specification');
+      drawKeyValueGrid(doc, [
+        ['Rusting Type', plain.rusting_type || '—'],
+        ['Cost', fmtMoney(plain.rusting_cost)],
+        ['OUT Remarks', plain.rusting_out_remarks || '—'],
+        ['IN Remarks', plain.rusting_in_remarks || '—'],
       ]);
     } else {
-      drawSectionTitle(doc, '5-Stage Heat Treatment Specification');
+      drawSectionTitle(doc, 'Heat Treatment Specification');
       const rows = (plain.heatTreatments || [])
         .filter((s) => s.enabled)
         .map((s) => [s.step_order, s.process_name, s.target_hardness || 'As per drawing', s.temperature_c || '—', s.status]);
@@ -340,9 +394,9 @@ async function generateJobWorkChallanPdf(routeCardId, type = 'heat_treatment') {
 
     doc.moveDown(2);
     doc.font('Helvetica-Bold').fontSize(9)
-      .text('Prepared By: _______________________', 45, doc.y)
-      .text('Vendor Received Sign: _______________________', 310, doc.y - 11);
-    drawFooter(doc, 'Returnable Job-Work Challan — Not For Sale');
+      .text('OUT Dispatched By: ___________________', 45, doc.y)
+      .text('IN Received By: ___________________', 310, doc.y - 11);
+    drawFooter(doc, mode === 'IN_HOUSE' ? 'Internal Process Movement Slip — CNC & VMC ERP' : 'Returnable Job-Work Challan — Not For Sale');
   });
 
   return { filename: `JobWorkChallan-${challanNo}.pdf`, buffer };

@@ -13,8 +13,10 @@ function signAccessToken(user, roleName) {
     {
       id: user.id,
       username: user.username,
+      full_name: user.full_name || user.username,
       role: roleName,
       role_id: user.role_id,
+      role_code: user.roleRecord?.role_code || user.role_code || null,
       typ: 'access',
     },
     JWT_SECRET,

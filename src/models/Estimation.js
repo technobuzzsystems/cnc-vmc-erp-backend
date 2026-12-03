@@ -67,6 +67,11 @@ const Estimation = sequelize.define(
       allowNull: false,
       defaultValue: 0.0,
     },
+    rusting_cost: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: false,
+      defaultValue: 0.0,
+    },
     cnc_hours: {
       type: DataTypes.DECIMAL(10, 2),
       allowNull: false,

@@ -306,9 +306,10 @@ async function calculateEstimation(data) {
     data.material_cost != null ? roundMoney(data.material_cost) : roundMoney(rm_weight_kg * rm_rate_per_kg);
 
   const heat_treatment_cost = roundMoney(data.heat_treatment_cost || 0);
+  const rusting_cost = roundMoney(data.rusting_cost || 0);
 
   const roughing_hours = Number(data.roughing_hours || 0);
-  const roughing_rate = Number(data.roughing_rate || 450);
+  const roughing_rate = Number(data.roughing_rate || 0);
   const roughing_cost =
     data.roughing_cost != null ? roundMoney(data.roughing_cost) : roundMoney(roughing_hours * roughing_rate);
 
@@ -324,7 +325,7 @@ async function calculateEstimation(data) {
   const marking_cost = roundMoney(data.marking_cost || 0);
 
   const directCost =
-    material_cost + heat_treatment_cost + roughing_cost + cnc_cost + vmc_cost + coating_cost + marking_cost;
+    material_cost + heat_treatment_cost + rusting_cost + roughing_cost + cnc_cost + vmc_cost + coating_cost + marking_cost;
   const overhead_cost =
     data.overhead_cost != null ? roundMoney(data.overhead_cost) : roundMoney(directCost * 0.1);
 
@@ -351,6 +352,7 @@ async function calculateEstimation(data) {
     roughing_hours,
     roughing_rate,
     roughing_cost,
+    rusting_cost,
     cnc_hours,
     cnc_rate,
     cnc_cost,
@@ -434,6 +436,21 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
       { transaction }
     );
 
+    const defaultHtReq =
+      payload.heat_treatment_required !== undefined
+        ? Boolean(payload.heat_treatment_required)
+        : Number(latestEst?.heat_treatment_cost || 0) > 0;
+    const defaultRustingReq =
+      payload.rusting_required !== undefined
+        ? Boolean(payload.rusting_required)
+        : Number(latestEst?.rusting_cost || 0) > 0;
+    const defaultCoatingReq =
+      payload.coating_required !== undefined
+        ? Boolean(payload.coating_required)
+        : payload.coating_type === 'None'
+        ? false
+        : Number(latestEst?.coating_cost || 0) > 0 || Boolean(payload.coating_type);
+
     const routeCard = await routeCardService.createRouteCard(
       {
         customer_id: customerId,
@@ -453,13 +470,21 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
         quantity: payload.quantity || latestEst?.quantity || inquiry.quantity || 1,
         priority: payload.priority || 'Normal',
         due_date: payload.due_date || null,
-        heat_treatment_required: payload.heat_treatment_required !== false,
+        heat_treatment_required: defaultHtReq,
         heat_treatment_mode: payload.heat_treatment_mode || 'IN_HOUSE',
         heat_treatment_vendor_id: payload.heat_treatment_vendor_id || null,
+        heat_treatment_department: payload.heat_treatment_department || null,
         heat_treatment_steps: payload.heat_treatment_steps,
-        coating_type: payload.coating_type || 'Black Oxide',
+        rusting_required: defaultRustingReq,
+        rusting_type: payload.rusting_type || 'Anti-Rust Oil Dip',
+        rusting_mode: payload.rusting_mode || 'IN_HOUSE',
+        rusting_vendor_id: payload.rusting_vendor_id || null,
+        rusting_department: payload.rusting_department || null,
+        coating_required: defaultCoatingReq,
+        coating_type: defaultCoatingReq ? payload.coating_type || 'Black Oxide' : 'None',
         coating_mode: payload.coating_mode || 'VENDOR',
         coating_vendor_id: payload.coating_vendor_id || null,
+        coating_department: payload.coating_department || null,
         marking_type: payload.marking_type || 'Laser Marking',
         marking_text: payload.marking_text || null,
         unit_price: latestEst?.unit_price || 0,

@@ -32,6 +32,7 @@ const RouteCardOperationLog = require('./RouteCardOperationLog');
 const RouteCardQCLog = require('./RouteCardQCLog');
 const RouteCardScrapLog = require('./RouteCardScrapLog');
 const RouteCardStageLog = require('./RouteCardStageLog');
+const RouteCardProcessMovement = require('./RouteCardProcessMovement');
 
 const Invoice = require('./Invoice');
 const InvoiceRouteCard = require('./InvoiceRouteCard');
@@ -152,6 +153,9 @@ RouteCard.belongsTo(RawMaterialStock, { foreignKey: 'rm_stock_id', as: 'rmStock'
 VendorMaster.hasMany(RouteCard, { foreignKey: 'heat_treatment_vendor_id', as: 'heatTreatmentRouteCards' });
 RouteCard.belongsTo(VendorMaster, { foreignKey: 'heat_treatment_vendor_id', as: 'heatTreatmentVendor' });
 
+VendorMaster.hasMany(RouteCard, { foreignKey: 'rusting_vendor_id', as: 'rustingRouteCards' });
+RouteCard.belongsTo(VendorMaster, { foreignKey: 'rusting_vendor_id', as: 'rustingVendor' });
+
 VendorMaster.hasMany(RouteCard, { foreignKey: 'coating_vendor_id', as: 'coatingRouteCards' });
 RouteCard.belongsTo(VendorMaster, { foreignKey: 'coating_vendor_id', as: 'coatingVendor' });
 
@@ -168,6 +172,8 @@ User.hasMany(RouteCard, { foreignKey: 'cnc_operator_id', as: 'cncRouteCards' });
 RouteCard.belongsTo(User, { foreignKey: 'cnc_operator_id', as: 'cncOperator' });
 User.hasMany(RouteCard, { foreignKey: 'vmc_operator_id', as: 'vmcRouteCards' });
 RouteCard.belongsTo(User, { foreignKey: 'vmc_operator_id', as: 'vmcOperator' });
+User.hasMany(RouteCard, { foreignKey: 'dispatch_operator_id', as: 'dispatchRouteCards' });
+RouteCard.belongsTo(User, { foreignKey: 'dispatch_operator_id', as: 'dispatchOperator' });
 User.hasMany(RouteCard, { foreignKey: 'created_by', as: 'createdRouteCards' });
 RouteCard.belongsTo(User, { foreignKey: 'created_by', as: 'createdByUser' });
 
@@ -200,6 +206,13 @@ RouteCardScrapLog.belongsTo(RouteCardQCLog, { foreignKey: 'qc_log_id', as: 'qcLo
 
 RouteCard.hasMany(RouteCardStageLog, { foreignKey: 'route_card_id', as: 'stageLogs', onDelete: 'CASCADE' });
 RouteCardStageLog.belongsTo(RouteCard, { foreignKey: 'route_card_id', as: 'routeCard' });
+
+RouteCard.hasMany(RouteCardProcessMovement, { foreignKey: 'route_card_id', as: 'processMovements', onDelete: 'CASCADE' });
+RouteCardProcessMovement.belongsTo(RouteCard, { foreignKey: 'route_card_id', as: 'routeCard' });
+VendorMaster.hasMany(RouteCardProcessMovement, { foreignKey: 'vendor_id', as: 'processMovements' });
+RouteCardProcessMovement.belongsTo(VendorMaster, { foreignKey: 'vendor_id', as: 'vendor' });
+User.hasMany(RouteCardProcessMovement, { foreignKey: 'performed_by', as: 'processMovements' });
+RouteCardProcessMovement.belongsTo(User, { foreignKey: 'performed_by', as: 'performedByUser' });
 
 // ---------------------------------------------------------------------------
 // Stage 11: Billing, Invoices & Payments
@@ -270,6 +283,7 @@ module.exports = {
   RouteCardQCLog,
   RouteCardScrapLog,
   RouteCardStageLog,
+  RouteCardProcessMovement,
   Invoice,
   InvoiceRouteCard,
   InvoiceItem,

@@ -12,6 +12,7 @@ const RouteCardHeatTreatment = sequelize.define(
     mode: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'IN_HOUSE' }, // IN_HOUSE | VENDOR
     vendor_id: { type: DataTypes.INTEGER, allowNull: true },
     challan_no: { type: DataTypes.STRING(80), allowNull: true },
+    qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
     target_hardness: { type: DataTypes.STRING(60), allowNull: true },
     actual_hardness: { type: DataTypes.STRING(60), allowNull: true },

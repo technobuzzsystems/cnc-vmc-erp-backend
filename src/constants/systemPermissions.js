@@ -51,14 +51,14 @@ const SYSTEM_PERMISSIONS = [
   { module: 'Workflow', name: 'RM Issue Manage', permission_code: 'workflow.rm.manage', description: 'Issue or return raw material for route cards' },
   { module: 'Workflow', name: 'RM QC Gate', permission_code: 'workflow.rm_qc.manage', description: 'Inspect RM grade/heat no. and pass/fail RM QC gate' },
   { module: 'Workflow', name: 'Heat Treatment Manage', permission_code: 'workflow.heat_treatment.manage', description: 'Manage 5-stage Heat Treatment & vendor challans' },
-  { module: 'Workflow', name: 'Roughing Manage', permission_code: 'workflow.roughing.manage', description: 'Log Roughing machine, operator, time & output qty' },
+  { module: 'Workflow', name: 'Rusting Manage', permission_code: 'workflow.roughing.manage', description: 'Manage Rusting IN/OUT entries and Rusting QC inspection' },
   { module: 'Workflow', name: 'CNC Manage', permission_code: 'workflow.cnc.manage', description: 'Log CNC machining runs and output qty' },
   { module: 'Workflow', name: 'CNC QC Gate', permission_code: 'workflow.cnc_qc.manage', description: 'Pass, rework, or reject CNC QC gate' },
   { module: 'Workflow', name: 'VMC Manage', permission_code: 'workflow.vmc.manage', description: 'Log VMC machining runs and output qty' },
   { module: 'Workflow', name: 'VMC QC Gate', permission_code: 'workflow.vmc_qc.manage', description: 'Pass, rework, or reject VMC QC gate' },
-  { module: 'Workflow', name: 'Coating Manage', permission_code: 'workflow.coating.manage', description: 'Manage in-house or vendor coating and challans' },
-  { module: 'Workflow', name: 'Final Inspection Gate', permission_code: 'workflow.final_inspection.manage', description: 'Perform final dimensional/visual/coating QC sign-off' },
-  { module: 'Workflow', name: 'Marking Manage', permission_code: 'workflow.marking.manage', description: 'Record part marking, serial numbers, and QR traceability' },
+  { module: 'Workflow', name: 'Coating Manage', permission_code: 'workflow.coating.manage', description: 'Manage in-house or vendor coating IN/OUT and Coating QC inspection' },
+  { module: 'Workflow', name: 'Final Inspection Gate', permission_code: 'workflow.final_inspection.manage', description: 'Perform final dimensional/visual/coating QC sign-off (Admin Only)' },
+  { module: 'Workflow', name: 'Marking Manage', permission_code: 'workflow.marking.manage', description: 'Record part marking, serial numbers, and QR traceability (Admin Only)' },
   { module: 'Workflow', name: 'Dispatch Manage', permission_code: 'workflow.dispatch.manage', description: 'Generate packing list, delivery challan, gate pass & dispatch' },
   { module: 'Workflow', name: 'Scrap Logs View', permission_code: 'scrap_logs.view', description: 'View scrap and rejection logs' },
 
@@ -83,7 +83,7 @@ const SYSTEM_PERMISSIONS = [
   { module: 'Reports', name: 'View', permission_code: 'reports.view', description: 'View live dashboard, batch traceability, and profitability reports' },
 
   // Machines
-  { module: 'Machines', name: 'View', permission_code: 'machines.view', description: 'View CNC/VMC/Roughing machines' },
+  { module: 'Machines', name: 'View', permission_code: 'machines.view', description: 'View CNC/VMC/Rusting machines' },
   { module: 'Machines', name: 'Create', permission_code: 'machines.create', description: 'Create machines' },
   { module: 'Machines', name: 'Edit', permission_code: 'machines.edit', description: 'Edit machines and hourly rates' },
   { module: 'Machines', name: 'Delete', permission_code: 'machines.delete', description: 'Delete machines' },
@@ -171,7 +171,6 @@ const QC_INSPECTOR_PERMISSION_CODES = [
   'workflow.rm_qc.manage',
   'workflow.cnc_qc.manage',
   'workflow.vmc_qc.manage',
-  'workflow.final_inspection.manage',
   'scrap_logs.view',
 ];
 
@@ -204,7 +203,6 @@ const MARKING_DISPATCH_PERMISSION_CODES = [
   'route_cards.print',
   'customers.view',
   'invoice.view',
-  'workflow.marking.manage',
   'workflow.dispatch.manage',
 ];
 
@@ -222,6 +220,56 @@ const ACCOUNTANT_PERMISSION_CODES = [
   'reports.view',
 ];
 
+// Dedicated Stage-Wise Shop-Floor Operator Roles
+const HEAT_TREAT_OPERATOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.print',
+  'vendors.view',
+  'workflow.heat_treatment.manage',
+];
+
+const RUSTING_OPERATOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.print',
+  'vendors.view',
+  'workflow.roughing.manage',
+  'scrap_logs.view',
+];
+
+const CNC_OPERATOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.print',
+  'machines.view',
+  'workflow.cnc.manage',
+  'workflow.cnc_qc.manage',
+  'scrap_logs.view',
+];
+
+const VMC_OPERATOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.print',
+  'machines.view',
+  'workflow.vmc.manage',
+  'workflow.vmc_qc.manage',
+  'scrap_logs.view',
+];
+
+const COATING_OPERATOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.print',
+  'vendors.view',
+  'workflow.coating.manage',
+  'scrap_logs.view',
+];
+
+const DISPATCH_OPERATOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.print',
+  'customers.view',
+  'invoice.view',
+  'workflow.dispatch.manage',
+];
+
 module.exports = {
   SYSTEM_PERMISSIONS,
   SALES_PLANNER_PERMISSION_CODES,
@@ -231,4 +279,10 @@ module.exports = {
   MACHINE_OPERATOR_PERMISSION_CODES,
   MARKING_DISPATCH_PERMISSION_CODES,
   ACCOUNTANT_PERMISSION_CODES,
+  HEAT_TREAT_OPERATOR_PERMISSION_CODES,
+  RUSTING_OPERATOR_PERMISSION_CODES,
+  CNC_OPERATOR_PERMISSION_CODES,
+  VMC_OPERATOR_PERMISSION_CODES,
+  COATING_OPERATOR_PERMISSION_CODES,
+  DISPATCH_OPERATOR_PERMISSION_CODES,
 };

@@ -11,10 +11,12 @@ const upload = multer({
 
 router.use(authenticateToken);
 
-// Metadata, Summary & Scrap Register
+// Metadata, Summary, Scrap Register & Central Process IN/OUT Stock Register
 router.get('/workflow-meta', controller.getWorkflowMeta);
 router.get('/summary', authorize('route_cards.view', 'reports.view'), controller.getSummary);
 router.get('/scrap-logs', authorize('scrap_logs.view', 'route_cards.view'), controller.listScrapLogs);
+router.get('/process-movements', authorize('route_cards.view', 'workflow.heat_treatment.manage', 'workflow.roughing.manage', 'workflow.coating.manage'), controller.listProcessMovements);
+router.get('/dispatch-operators', authorize('route_cards.view', 'route_cards.edit', 'workflow.dispatch.manage'), controller.listDispatchOperators);
 
 // Route Card CRUD & Views
 router.get('/', authorize('route_cards.view'), controller.listRouteCards);
@@ -22,6 +24,11 @@ router.post('/', authorize('route_cards.create'), controller.createRouteCard);
 router.get('/:id', authorize('route_cards.view'), controller.getRouteCardById);
 router.get('/:id/traceability', authorize('route_cards.view', 'reports.view'), controller.getTraceability);
 router.get('/:id/cost-comparison', authorize('route_cards.view', 'reports.view'), controller.getCostComparison);
+router.post(
+  '/:id/process-movements',
+  authorize('route_cards.edit', 'workflow.heat_treatment.manage', 'workflow.roughing.manage', 'workflow.coating.manage'),
+  controller.recordProcessMovement
+);
 
 // Attachments (PO, AutoCAD/STEP drawings, MTC, Heat Treat Certs, QC reports)
 router.post('/:id/attachments', authorize('route_cards.edit', 'route_cards.create'), upload.single('file'), controller.uploadAttachment);
@@ -59,11 +66,12 @@ router.post(
   controller.recordQcGate
 );
 
-// General Stage Actions (RELEASE_PO, SEND_COATING, COMPLETE_COATING, COMPLETE_MARKING, DISPATCH_AND_COMPLETE, HOLD, RESUME)
+// General Stage Actions (RELEASE_PO, HEAT_TREAT_OUT/IN/SKIP, RUSTING_OUT/IN/SKIP, COATING_OUT/IN/SKIP, UPDATE_OPTIONAL_STAGES, COMPLETE_MARKING, DISPATCH_AND_COMPLETE, HOLD, RESUME)
 router.post(
   '/:id/stage-action',
   authorize(
     'route_cards.edit',
+    'workflow.heat_treatment.manage',
     'workflow.roughing.manage',
     'workflow.cnc.manage',
     'workflow.vmc.manage',
