@@ -1,8 +1,4 @@
 const { isValidPositiveInteger } = require('./customer.validation');
-const {
-  parseThicknessInput,
-  parseSheetDimensions,
-} = require('../utils/sheetInventoryHelpers');
 
 function validatePurchaseOrder(data, isUpdate = false) {
   const errors = [];
@@ -30,26 +26,13 @@ function validatePurchaseOrder(data, isUpdate = false) {
       }
 
       const quantity = parseFloat(item.quantity);
-      if (isNaN(quantity) || quantity <= 0) {
+      if (Number.isNaN(quantity) || quantity <= 0) {
         errors.push(`Item at index ${index}: quantity must be greater than 0`);
       }
 
       const price = parseFloat(item.current_purchase_price);
-      if (isNaN(price) || price <= 0) {
+      if (Number.isNaN(price) || price <= 0) {
         errors.push(`Item at index ${index}: current purchase price must be greater than 0`);
-      }
-
-      const thicknessParsed = parseThicknessInput(item.thickness, item.thickness_unit || 'mm');
-      if (thicknessParsed.error) {
-        errors.push(`Item at index ${index}: ${thicknessParsed.error}`);
-      }
-
-      const sizeParsed = parseSheetDimensions({
-        length_mm: item.length_mm,
-        width_mm: item.width_mm,
-      });
-      if (sizeParsed.error) {
-        errors.push(`Item at index ${index}: ${sizeParsed.error}`);
       }
     });
   }

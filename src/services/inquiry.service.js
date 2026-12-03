@@ -1,4 +1,4 @@
-const { Inquiry, Drawing, Estimation, Customer } = require('../models');
+const { sequelize, Inquiry, Drawing, Estimation, Customer } = require('../models');
 const { Op } = require('sequelize');
 const {
   validateInquiryCreate,
@@ -9,6 +9,7 @@ const {
 const { generateFlatCode } = require('../utils/codeHelpers');
 const { generateCustomerCode } = require('../utils/customerHelpers');
 const { parsePagination, parseSortOrder } = require('../utils/queryHelpers');
+const { roundMoney } = require('../utils/mathHelpers');
 const {
   generateInquiryCode,
   generateDrawingCode,
@@ -17,8 +18,10 @@ const {
   DRAWING_LIST_ATTRIBUTES,
   ESTIMATION_LIST_ATTRIBUTES,
   formatDrawingResponse,
+  formatEstimationResponse,
   formatInquiryListItem,
 } = require('../utils/inquiryHelpers');
+const routeCardService = require('./routeCard.service');
 
 const ALLOWED_SORT_FIELDS = ['created_at', 'status', 'source'];
 
@@ -46,35 +49,34 @@ function listIncludes() {
         },
       ],
     },
+    {
+      model: Estimation,
+      as: 'estimations',
+      attributes: ESTIMATION_LIST_ATTRIBUTES,
+      separate: true,
+      order: [['id', 'DESC']],
+    },
   ];
 }
 
 function buildListWhere({ search, status, source, customer_id }) {
   const where = {};
-
-  if (status) {
-    where.status = status;
-  }
-
-  if (source) {
-    where.source = source;
-  }
-
-  if (customer_id) {
-    where.customer_id = parseInt(customer_id, 10);
-  }
+  if (status) where.status = status;
+  if (source) where.source = source;
+  if (customer_id) where.customer_id = parseInt(customer_id, 10);
 
   if (search) {
     const term = `%${search.trim()}%`;
     where[Op.or] = [
       { inquiry_code: { [Op.iLike]: term } },
+      { part_name: { [Op.iLike]: term } },
+      { part_number: { [Op.iLike]: term } },
       { notes: { [Op.iLike]: term } },
       { company_name: { [Op.iLike]: term } },
       { customer_name: { [Op.iLike]: term } },
       { mobile: { [Op.iLike]: term } },
       { '$customer.company_name$': { [Op.iLike]: term } },
       { '$customer.name$': { [Op.iLike]: term } },
-      { '$customer.mobile$': { [Op.iLike]: term } },
     ];
   }
 
@@ -120,25 +122,22 @@ async function list({
   };
 }
 
-/**
- * Promote an inquiry's lead details into the Customer table upon approval
- */
+async function getById(id) {
+  const inquiry = await Inquiry.findByPk(parseInt(id, 10), {
+    attributes: INQUIRY_LIST_ATTRIBUTES,
+    include: listIncludes(),
+  });
+  return inquiry ? formatInquiryListItem(inquiry) : null;
+}
+
 async function promoteInquiryCustomer(inquiryId, transaction = null) {
   const inquiry = await Inquiry.findByPk(inquiryId, { transaction });
   if (!inquiry) return null;
+  if (inquiry.customer_id) return inquiry.customer_id;
 
-  // If already linked to an existing customer in customers table, no need to add
-  if (inquiry.customer_id) {
-    return inquiry.customer_id;
-  }
-
-  // Check if customer with this mobile or company name already exists in Customer table
   let customer = null;
   if (inquiry.mobile && inquiry.mobile.trim()) {
-    customer = await Customer.findOne({
-      where: { mobile: inquiry.mobile.trim() },
-      transaction,
-    });
+    customer = await Customer.findOne({ where: { mobile: inquiry.mobile.trim() }, transaction });
   }
   if (!customer && inquiry.company_name && inquiry.company_name.trim()) {
     customer = await Customer.findOne({
@@ -148,22 +147,23 @@ async function promoteInquiryCustomer(inquiryId, transaction = null) {
   }
 
   if (!customer) {
-    // Only when approved, create a new record in customers table
     const generatedCode = await generateCustomerCode();
-    customer = await Customer.create({
-      customer_code: generatedCode,
-      company_name: inquiry.company_name?.trim() || inquiry.customer_name?.trim() || 'Customer',
-      name: inquiry.customer_name?.trim() || inquiry.company_name?.trim() || null,
-      contact_person: inquiry.customer_name?.trim() || null,
-      mobile: inquiry.mobile?.trim() || '0000000000',
-      email: inquiry.email?.trim() || null,
-      gst_number: inquiry.gst_number?.trim() || null,
-      address: inquiry.address?.trim() || null,
-      outstanding_amount: 0.00,
-    }, { transaction });
+    customer = await Customer.create(
+      {
+        customer_code: generatedCode,
+        company_name: inquiry.company_name?.trim() || inquiry.customer_name?.trim() || 'Customer',
+        name: inquiry.customer_name?.trim() || inquiry.company_name?.trim() || null,
+        contact_person: inquiry.customer_name?.trim() || null,
+        mobile: inquiry.mobile?.trim() || '0000000000',
+        email: inquiry.email?.trim() || null,
+        gst_number: inquiry.gst_number?.trim() || null,
+        address: inquiry.address?.trim() || null,
+        outstanding_amount: 0.0,
+      },
+      { transaction }
+    );
   }
 
-  // Link inquiry to customer
   await inquiry.update({ customer_id: customer.id }, { transaction });
   return customer.id;
 }
@@ -179,17 +179,13 @@ async function create(data) {
     matchedCustomer = await Customer.findByPk(parseInt(data.customer_id, 10), {
       attributes: ['id', 'name', 'company_name', 'mobile', 'email', 'gst_number', 'address', 'is_blocked', 'blocked_reason'],
     });
-    if (!matchedCustomer) {
-      throw new Error('Customer not found');
-    }
+    if (!matchedCustomer) throw new Error('Customer not found');
   } else if (data.mobile && String(data.mobile).trim()) {
-    // Check if customer with same mobile already exists in Customer table
     matchedCustomer = await Customer.findOne({
       where: { mobile: String(data.mobile).trim() },
       attributes: ['id', 'name', 'company_name', 'mobile', 'email', 'gst_number', 'address', 'is_blocked', 'blocked_reason'],
     });
   } else if (data.company_name && String(data.company_name).trim()) {
-    // Check if customer with same company name already exists in Customer table
     matchedCustomer = await Customer.findOne({
       where: { company_name: { [Op.iLike]: String(data.company_name).trim() } },
       attributes: ['id', 'name', 'company_name', 'mobile', 'email', 'gst_number', 'address', 'is_blocked', 'blocked_reason'],
@@ -201,53 +197,37 @@ async function create(data) {
     assertCustomerNotBlocked(matchedCustomer);
   }
 
-  const companyName = data.company_name?.trim() || matchedCustomer?.company_name || null;
-  const customerName = data.customer_name?.trim() || matchedCustomer?.name || null;
-  const mobile = data.mobile?.trim() || matchedCustomer?.mobile || null;
-  const email = data.email?.trim() || matchedCustomer?.email || null;
-  const gstNumber = data.gst_number?.trim() || matchedCustomer?.gst_number || null;
-  const address = data.address?.trim() || matchedCustomer?.address || null;
-
-  // Notice: We do NOT insert into Customer table here if customer is new!
-  // Pending / Received inquiries store lead details on the inquiry table.
   const inquiry = await Inquiry.create({
     inquiry_code: await generateInquiryCode(Inquiry),
     customer_id: matchedCustomer ? matchedCustomer.id : null,
-    company_name: companyName,
-    customer_name: customerName,
-    mobile: mobile,
-    email: email,
-    gst_number: gstNumber,
-    address: address,
+    company_name: data.company_name?.trim() || matchedCustomer?.company_name || null,
+    customer_name: data.customer_name?.trim() || matchedCustomer?.name || null,
+    mobile: data.mobile?.trim() || matchedCustomer?.mobile || null,
+    email: data.email?.trim() || matchedCustomer?.email || null,
+    gst_number: data.gst_number?.trim() || matchedCustomer?.gst_number || null,
+    address: data.address?.trim() || matchedCustomer?.address || null,
+    part_name: data.part_name?.trim() || null,
+    part_number: data.part_number?.trim() || null,
+    material_grade: data.material_grade?.trim() || null,
+    quantity: Math.max(1, parseInt(data.quantity || 1, 10)),
+    valid_until: data.valid_until || null,
     source: data.source || 'Manual',
-    status: 'Received',
+    status: data.status || 'Draft',
     notes: data.notes?.trim() || null,
   });
 
-  const createdInquiry = await Inquiry.findByPk(inquiry.id, {
-    attributes: INQUIRY_LIST_ATTRIBUTES,
-    include: listIncludes(),
-  });
-
-  return formatInquiryListItem(createdInquiry);
+  return getById(inquiry.id);
 }
 
 async function uploadDrawing({ inquiry_id, filename, file_type, version, file_path }) {
   const parsedInquiryId = inquiry_id ? parseInt(inquiry_id, 10) : null;
   const errors = validateDrawingUpload({ inquiry_id: parsedInquiryId, file_type });
-  if (errors.length > 0) {
-    throw new Error(errors.join(', '));
-  }
-
-  if (!file_path) {
-    throw new Error('File upload is required');
-  }
+  if (errors.length > 0) throw new Error(errors.join(', '));
+  if (!file_path) throw new Error('File upload is required');
 
   if (parsedInquiryId) {
     const inquiry = await Inquiry.findByPk(parsedInquiryId, { attributes: ['id'] });
-    if (!inquiry) {
-      throw new Error('Inquiry not found');
-    }
+    if (!inquiry) throw new Error('Inquiry not found');
   }
 
   const drawing = await Drawing.create({
@@ -265,162 +245,250 @@ async function uploadDrawing({ inquiry_id, filename, file_type, version, file_pa
 
 async function approveDrawing(id, approvedBy) {
   const parsedId = parseInt(id, 10);
-  if (Number.isNaN(parsedId)) {
-    return null;
-  }
+  if (Number.isNaN(parsedId)) return null;
 
-  const drawing = await Drawing.findByPk(parsedId, {
-    attributes: DRAWING_LIST_ATTRIBUTES,
-  });
+  const drawing = await Drawing.findByPk(parsedId, { attributes: DRAWING_LIST_ATTRIBUTES });
+  if (!drawing) return null;
 
-  if (!drawing) {
-    return null;
-  }
-
-  await drawing.update({
-    is_approved: true,
-    approved_by: approvedBy,
-  });
+  await drawing.update({ is_approved: true, approved_by: approvedBy });
 
   if (drawing.inquiry_id) {
-    // When drawing is approved, promote inquiry customer to Customer table if not already added
     await promoteInquiryCustomer(drawing.inquiry_id);
-
     await Inquiry.update(
       { status: 'Approved' },
-      { where: { id: drawing.inquiry_id, status: { [Op.ne]: 'Rejected' } } }
+      { where: { id: drawing.inquiry_id, status: { [Op.notIn]: ['Rejected', 'Converted'] } } }
     );
   }
 
   return formatDrawingResponse(drawing);
 }
 
-async function updateStatus(id, { status }) {
+async function updateStatus(id, { status, notes }) {
   const parsedId = parseInt(id, 10);
-  if (Number.isNaN(parsedId)) {
-    throw new Error('Invalid inquiry ID');
-  }
+  if (Number.isNaN(parsedId)) throw new Error('Invalid inquiry ID');
 
   const inquiry = await Inquiry.findByPk(parsedId);
-  if (!inquiry) {
-    throw new Error('Inquiry not found');
-  }
+  if (!inquiry) throw new Error('Inquiry not found');
 
   if (status === 'Approved') {
     await promoteInquiryCustomer(parsedId);
   }
 
-  await inquiry.update({ status });
+  const updates = { status };
+  if (notes !== undefined) updates.notes = notes;
+  await inquiry.update(updates);
 
-  const updatedInquiry = await Inquiry.findByPk(parsedId, {
-    attributes: INQUIRY_LIST_ATTRIBUTES,
-    include: listIncludes(),
-  });
-
-  return formatInquiryListItem(updatedInquiry);
+  return getById(parsedId);
 }
 
+/**
+ * Stage 1: CNC & VMC Quotation Cost Calculation
+ * Total Cost = RM + Heat Treat + Roughing + CNC + VMC + Coating + Marking + Overhead
+ * Quoted Price = Total Cost * (1 + Profit Margin %)
+ */
 async function calculateEstimation(data) {
   const errors = validateEstimationInput(data);
-  if (errors.length > 0) {
-    throw new Error(errors.join(', '));
+  if (errors.length > 0) throw new Error(errors.join(', '));
+
+  let drawing = null;
+  if (data.drawing_id) {
+    drawing = await Drawing.findByPk(parseInt(data.drawing_id, 10), { attributes: ['id', 'inquiry_id'] });
+    if (!drawing) throw new Error('Drawing not found');
   }
 
-  const drawingId = parseInt(data.drawing_id, 10);
-  const drawing = await Drawing.findByPk(drawingId, {
-    attributes: ['id', 'inquiry_id'],
-  });
-  if (!drawing) {
-    throw new Error('Drawing not found');
-  }
+  const inquiry_id = data.inquiry_id ? parseInt(data.inquiry_id, 10) : drawing?.inquiry_id || null;
+  const inquiry = inquiry_id ? await Inquiry.findByPk(inquiry_id) : null;
 
-  const weight_kg = Number(data.weight_kg) || 0;
-  const material_rate_per_kg = Number(data.material_rate_per_kg) || 80;
-  const cut_length_m = Number(data.cut_length_m) || 0;
-  const cutting_rate_per_m = Number(data.cutting_rate_per_m) || 50;
-  const bend_count = Number(data.bend_count) || 0;
-  const bending_rate_per_stroke = Number(data.bending_rate_per_stroke) || 15;
-  const labour_hours = Number(data.labour_hours) || 0;
-  const labour_rate_per_hour = Number(data.labour_rate_per_hour) || 150;
-  const machine_hours = Number(data.machine_hours) || 0;
-  const machine_rate_per_hour = Number(data.machine_rate_per_hour) || 800;
-  const gas_rate_per_min = Number(data.gas_rate_per_min) || 10;
-  const cutting_time_mins = Number(data.cutting_time_mins) || 0;
-  const profit_margin_pct = Number(data.profit_margin_pct) || 20;
+  const quantity = Math.max(1, parseInt(data.quantity ?? inquiry?.quantity ?? 1, 10));
+  const rm_weight_kg = Number(data.rm_weight_kg || 0);
+  const rm_rate_per_kg = Number(data.rm_rate_per_kg || 0);
+  const material_cost =
+    data.material_cost != null ? roundMoney(data.material_cost) : roundMoney(rm_weight_kg * rm_rate_per_kg);
 
-  const material_cost = weight_kg * material_rate_per_kg;
-  const cutting_cost = cut_length_m * cutting_rate_per_m;
-  const bending_cost = bend_count * bending_rate_per_stroke;
-  const labour_cost = labour_hours * labour_rate_per_hour;
-  const machine_cost = machine_hours * machine_rate_per_hour;
-  const gas_cost = cutting_time_mins * gas_rate_per_min;
-  const overhead_cost = (material_cost + cutting_cost + bending_cost) * 0.1;
+  const heat_treatment_cost = roundMoney(data.heat_treatment_cost || 0);
 
-  const total_estimated_cost =
-    material_cost + cutting_cost + bending_cost + labour_cost + machine_cost + gas_cost + overhead_cost;
+  const roughing_hours = Number(data.roughing_hours || 0);
+  const roughing_rate = Number(data.roughing_rate || 450);
+  const roughing_cost =
+    data.roughing_cost != null ? roundMoney(data.roughing_cost) : roundMoney(roughing_hours * roughing_rate);
 
-  const margin_multiplier = 1 + profit_margin_pct / 100;
-  const quoted_price = total_estimated_cost * margin_multiplier;
+  const cnc_hours = Number(data.cnc_hours || 0);
+  const cnc_rate = Number(data.cnc_rate || 850);
+  const cnc_cost = data.cnc_cost != null ? roundMoney(data.cnc_cost) : roundMoney(cnc_hours * cnc_rate);
 
-  const inquiry_id = data.inquiry_id
-    ? parseInt(data.inquiry_id, 10)
-    : drawing.inquiry_id;
+  const vmc_hours = Number(data.vmc_hours || 0);
+  const vmc_rate = Number(data.vmc_rate || 1200);
+  const vmc_cost = data.vmc_cost != null ? roundMoney(data.vmc_cost) : roundMoney(vmc_hours * vmc_rate);
+
+  const coating_cost = roundMoney(data.coating_cost || 0);
+  const marking_cost = roundMoney(data.marking_cost || 0);
+
+  const directCost =
+    material_cost + heat_treatment_cost + roughing_cost + cnc_cost + vmc_cost + coating_cost + marking_cost;
+  const overhead_cost =
+    data.overhead_cost != null ? roundMoney(data.overhead_cost) : roundMoney(directCost * 0.1);
+
+  const total_estimated_cost = roundMoney(directCost + overhead_cost);
+  const profit_margin_pct = Number(data.profit_margin_pct ?? 20);
+  const quoted_price = roundMoney(total_estimated_cost * (1 + profit_margin_pct / 100));
+  const unit_price = roundMoney(quoted_price / quantity);
+
+  const priorCount = inquiry_id
+    ? await Estimation.count({ where: { inquiry_id } })
+    : 0;
+  const revision_no = priorCount + 1;
 
   const estimation = await Estimation.create({
     estimation_code: await generateFlatCode(Estimation, 'estimation_code', 'EST'),
-    inquiry_id: inquiry_id || null,
-    drawing_id: drawingId,
+    inquiry_id,
+    drawing_id: drawing?.id || null,
+    revision_no,
+    quantity,
+    rm_weight_kg,
+    rm_rate_per_kg,
     material_cost,
-    cutting_cost,
-    bending_cost,
-    labour_cost,
-    machine_cost,
-    gas_cost,
+    heat_treatment_cost,
+    roughing_hours,
+    roughing_rate,
+    roughing_cost,
+    cnc_hours,
+    cnc_rate,
+    cnc_cost,
+    vmc_hours,
+    vmc_rate,
+    vmc_cost,
+    coating_cost,
+    marking_cost,
     overhead_cost,
     total_estimated_cost,
     profit_margin_pct,
     quoted_price,
+    unit_price,
+    remarks: data.remarks || null,
   });
 
-  if (inquiry_id) {
-    await Inquiry.update(
-      { status: 'Estimated' },
-      { where: { id: inquiry_id, status: 'Received' } }
-    );
+  if (inquiry) {
+    const nextStatus = revision_no > 1 && ['Quoted', 'Revised'].includes(inquiry.status) ? 'Revised' : 'Estimated';
+    await inquiry.update({
+      status: ['Approved', 'Converted'].includes(inquiry.status) ? inquiry.status : nextStatus,
+      revision_no,
+      quantity,
+    });
   }
 
   return {
-    message: 'Cost sheet estimation generated successfully',
-    calculations: {
-      material_cost,
-      cutting_cost,
-      bending_cost,
-      labour_cost,
-      machine_cost,
-      gas_cost,
-      overhead_cost,
-      total_estimated_cost,
-      quoted_price,
-    },
-    estimation: {
-      id: estimation.id,
-      estimation_code: estimation.estimation_code,
-      inquiry_id: estimation.inquiry_id,
-      drawing_id: estimation.drawing_id,
-      total_estimated_cost: estimation.total_estimated_cost,
-      quoted_price: estimation.quoted_price,
-      profit_margin_pct: estimation.profit_margin_pct,
-      created_at: estimation.created_at,
-    },
+    message: 'CNC & VMC cost estimation generated successfully',
+    estimation: formatEstimationResponse(estimation),
   };
+}
+
+async function reviseQuotation(inquiryId, data) {
+  const inquiry = await Inquiry.findByPk(parseInt(inquiryId, 10));
+  if (!inquiry) throw new Error('Inquiry not found');
+  if (inquiry.status === 'Converted') {
+    throw new Error('Cannot revise a quotation that has already been converted to a Route Card');
+  }
+  return calculateEstimation({ ...data, inquiry_id: inquiry.id });
+}
+
+/**
+ * Stage 2: 1-Click Convert Approved Quote -> Customer PO & Auto-Generated 11-Stage Route Card
+ */
+async function convertQuoteToRouteCard(inquiryId, payload, user) {
+  return sequelize.transaction(async (transaction) => {
+    const inquiry = await Inquiry.findByPk(parseInt(inquiryId, 10), {
+      include: [
+        { model: Customer, as: 'customer' },
+        { model: Drawing, as: 'drawings', order: [['id', 'DESC']] },
+        { model: Estimation, as: 'estimations', order: [['id', 'DESC']] },
+      ],
+      transaction,
+    });
+
+    if (!inquiry) {
+      const err = new Error('Quotation / Inquiry not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (inquiry.status === 'Converted') {
+      const err = new Error('This quotation has already been converted to a Route Card');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const customerId = await promoteInquiryCustomer(inquiry.id, transaction);
+    const latestEst = (inquiry.estimations || []).sort((a, b) => b.id - a.id)[0] || null;
+    const latestDrawing = (inquiry.drawings || []).sort((a, b) => b.id - a.id)[0] || null;
+
+    const poNo = payload.customer_po_no || inquiry.customer_po_no || null;
+    const poDate = payload.customer_po_date || inquiry.customer_po_date || new Date().toISOString().slice(0, 10);
+
+    await inquiry.update(
+      {
+        status: 'Converted',
+        customer_po_no: poNo,
+        customer_po_date: poDate,
+        customer_po_file_url: payload.po_file_url || inquiry.customer_po_file_url,
+      },
+      { transaction }
+    );
+
+    const routeCard = await routeCardService.createRouteCard(
+      {
+        customer_id: customerId,
+        customer_name: inquiry.customer?.company_name || inquiry.company_name || inquiry.customer_name,
+        inquiry_id: inquiry.id,
+        estimation_id: latestEst?.id || null,
+        quote_no: inquiry.inquiry_code,
+        customer_po_no: poNo,
+        customer_po_date: poDate,
+        po_file_url: payload.po_file_url || inquiry.customer_po_file_url || null,
+        part_name: payload.part_name || inquiry.part_name || `Part for ${inquiry.inquiry_code}`,
+        part_number: payload.part_number || inquiry.part_number || null,
+        drawing_no: payload.drawing_no || latestDrawing?.drawing_code || null,
+        drawing_rev: payload.drawing_rev || (latestDrawing ? `Rev-${latestDrawing.version}` : null),
+        drawing_file_url: payload.drawing_file_url || latestDrawing?.file_path || null,
+        material_grade: payload.material_grade || inquiry.material_grade || null,
+        quantity: payload.quantity || latestEst?.quantity || inquiry.quantity || 1,
+        priority: payload.priority || 'Normal',
+        due_date: payload.due_date || null,
+        heat_treatment_required: payload.heat_treatment_required !== false,
+        heat_treatment_mode: payload.heat_treatment_mode || 'IN_HOUSE',
+        heat_treatment_vendor_id: payload.heat_treatment_vendor_id || null,
+        heat_treatment_steps: payload.heat_treatment_steps,
+        coating_type: payload.coating_type || 'Black Oxide',
+        coating_mode: payload.coating_mode || 'VENDOR',
+        coating_vendor_id: payload.coating_vendor_id || null,
+        marking_type: payload.marking_type || 'Laser Marking',
+        marking_text: payload.marking_text || null,
+        unit_price: latestEst?.unit_price || 0,
+        quoted_total: latestEst?.quoted_price || 0,
+        estimated_total_cost: latestEst?.total_estimated_cost || 0,
+        release_immediately: payload.release_immediately !== false,
+        remarks: payload.remarks || inquiry.notes || null,
+      },
+      user,
+      transaction
+    );
+
+    return {
+      message: 'Quotation converted to Customer PO & 11-Stage Route Card successfully',
+      inquiry_code: inquiry.inquiry_code,
+      routeCard,
+    };
+  });
 }
 
 module.exports = {
   list,
+  getById,
   create,
   uploadDrawing,
   approveDrawing,
   updateStatus,
   promoteInquiryCustomer,
   calculateEstimation,
+  reviseQuotation,
+  convertQuoteToRouteCard,
 };

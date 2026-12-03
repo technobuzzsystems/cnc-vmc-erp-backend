@@ -1,6 +1,6 @@
 const asyncHandler = require('express-async-handler');
 const { Op } = require('sequelize');
-const { JobCard, Customer, Inquiry } = require('../models');
+const { RouteCard, Customer, Inquiry, RawMaterialStock } = require('../models');
 
 exports.globalSearch = asyncHandler(async (req, res) => {
   const { q } = req.query;
@@ -9,21 +9,23 @@ exports.globalSearch = asyncHandler(async (req, res) => {
   }
 
   const term = `%${q.trim()}%`;
-  const limit = 5; // Max 5 results per category
+  const limit = 5;
 
-  const [jobCards, customers, inquiries] = await Promise.all([
-    JobCard.findAll({
+  const [routeCards, customers, inquiries, rmStocks] = await Promise.all([
+    RouteCard.findAll({
       where: {
         [Op.or]: [
-          { job_number: { [Op.iLike]: term } },
-          { material_name: { [Op.iLike]: term } },
-          { '$customer.company_name$': { [Op.iLike]: term } },
-          { '$customer.name$': { [Op.iLike]: term } }
-        ]
+          { route_card_no: { [Op.iLike]: term } },
+          { part_name: { [Op.iLike]: term } },
+          { part_number: { [Op.iLike]: term } },
+          { customer_po_no: { [Op.iLike]: term } },
+          { rm_heat_number: { [Op.iLike]: term } },
+          { customer_name: { [Op.iLike]: term } },
+        ],
       },
-      include: [{ model: Customer, as: 'customer', attributes: ['company_name', 'name'] }],
+      include: [{ model: Customer, as: 'customer', attributes: ['company_name', 'name'], required: false }],
       limit,
-      order: [['created_at', 'DESC']]
+      order: [['created_at', 'DESC']],
     }),
     Customer.findAll({
       where: {
@@ -31,60 +33,81 @@ exports.globalSearch = asyncHandler(async (req, res) => {
           { company_name: { [Op.iLike]: term } },
           { name: { [Op.iLike]: term } },
           { mobile: { [Op.iLike]: term } },
-          { email: { [Op.iLike]: term } }
-        ]
+          { email: { [Op.iLike]: term } },
+        ],
       },
       limit,
-      order: [['created_at', 'DESC']]
+      order: [['created_at', 'DESC']],
     }),
     Inquiry.findAll({
       where: {
         [Op.or]: [
           { inquiry_code: { [Op.iLike]: term } },
+          { part_name: { [Op.iLike]: term } },
           { company_name: { [Op.iLike]: term } },
           { customer_name: { [Op.iLike]: term } },
-          { '$customer.company_name$': { [Op.iLike]: term } },
-          { '$customer.name$': { [Op.iLike]: term } }
-        ]
+        ],
       },
-      include: [{ model: Customer, as: 'customer', attributes: ['company_name', 'name'] }],
+      include: [{ model: Customer, as: 'customer', attributes: ['company_name', 'name'], required: false }],
       limit,
-      order: [['created_at', 'DESC']]
-    })
+      order: [['created_at', 'DESC']],
+    }),
+    RawMaterialStock.findAll({
+      where: {
+        [Op.or]: [
+          { material_name: { [Op.iLike]: term } },
+          { grade: { [Op.iLike]: term } },
+          { heat_number: { [Op.iLike]: term } },
+        ],
+      },
+      limit,
+      order: [['created_at', 'DESC']],
+    }),
   ]);
 
   const results = [];
 
-  jobCards.forEach(jc => {
+  routeCards.forEach((rc) => {
     results.push({
-      id: jc.id,
-      type: 'JobCard',
-      title: jc.job_number,
-      subtitle: `${jc.customer?.company_name || jc.customer?.name || 'Unknown'} - ${jc.material_name}`,
-      status: jc.status,
-      route: `/job-cards/${jc.id}`
+      id: rc.id,
+      type: 'RouteCard',
+      title: rc.route_card_no,
+      subtitle: `${rc.customer?.company_name || rc.customer_name || 'Customer'} — ${rc.part_name} (${rc.current_stage})`,
+      status: rc.status,
+      route: `/route-cards/${rc.id}`,
     });
   });
 
-  customers.forEach(c => {
+  customers.forEach((c) => {
     results.push({
       id: c.id,
       type: 'Customer',
       title: c.company_name || c.name,
       subtitle: c.mobile,
       status: null,
-      route: `/customers/${c.id}`
+      route: `/customers/${c.id}`,
     });
   });
 
-  inquiries.forEach(i => {
+  inquiries.forEach((i) => {
     results.push({
       id: i.id,
-      type: 'Inquiry',
-      title: `Inquiry #${i.id}`,
-      subtitle: i.customer?.company_name || i.customer?.name || 'Unknown',
+      type: 'Quotation',
+      title: i.inquiry_code,
+      subtitle: `${i.customer?.company_name || i.company_name || 'Lead'} — ${i.part_name || 'Inquiry'}`,
       status: i.status,
-      route: `/inquiries` // Usually inquiries don't have detail pages, maybe a modal
+      route: `/inquiries`,
+    });
+  });
+
+  rmStocks.forEach((s) => {
+    results.push({
+      id: s.id,
+      type: 'RawMaterial',
+      title: `${s.grade} (${s.heat_number})`,
+      subtitle: `${s.material_name} — ${s.quantity_available} ${s.unit}`,
+      status: s.status,
+      route: `/rm-inventory`,
     });
   });
 

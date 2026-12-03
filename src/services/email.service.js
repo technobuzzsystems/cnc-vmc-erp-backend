@@ -81,7 +81,7 @@ async function sendEmail(options) {
     attachments = [],
     emailType = 'Other',
     customerId = null,
-    jobCardId = null,
+    routeCardId = null,
     invoiceId = null,
     reminderDay = null,
     metadata = null,
@@ -115,7 +115,7 @@ async function sendEmail(options) {
   } else {
     emailLog = await EmailLog.create({
       customer_id: customerId,
-      job_card_id: jobCardId,
+      route_card_id: routeCardId,
       invoice_id: invoiceId,
       email_type: emailType,
       recipient_email: to,

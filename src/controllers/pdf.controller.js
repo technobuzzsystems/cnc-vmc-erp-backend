@@ -1,0 +1,39 @@
+const asyncHandler = require('express-async-handler');
+const pdfService = require('../services/pdf.service');
+
+function sendPdf(res, { filename, buffer }) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+  res.setHeader('Content-Length', buffer.length);
+  res.send(buffer);
+}
+
+exports.quotationPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateQuotationPdf(req.params.inquiryId);
+  sendPdf(res, result);
+});
+
+exports.routeCardPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateRouteCardPdf(req.params.id);
+  sendPdf(res, result);
+});
+
+exports.jobWorkChallanPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateJobWorkChallanPdf(req.params.id, req.query.type || 'heat_treatment');
+  sendPdf(res, result);
+});
+
+exports.qcCertificatePdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateQcCertificatePdf(req.params.id);
+  sendPdf(res, result);
+});
+
+exports.dispatchPackPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateDispatchPackPdf(req.params.id);
+  sendPdf(res, result);
+});
+
+exports.invoicePdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateInvoicePdf(req.params.invoiceId);
+  sendPdf(res, result);
+});

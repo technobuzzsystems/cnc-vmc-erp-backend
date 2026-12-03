@@ -1,15 +1,4 @@
-const designerDashboardService = require('../services/designerDashboard.service');
 const adminDashboardService = require('../services/adminDashboard.service');
-
-exports.getDesignerDashboard = async (req, res) => {
-  try {
-    const data = await designerDashboardService.getDesignerDashboard(req.user);
-    res.json(data);
-  } catch (error) {
-    console.error('Designer dashboard error:', error);
-    res.status(500).json({ error: error.message || 'Failed to load designer dashboard' });
-  }
-};
 
 exports.getAdminDashboard = async (req, res) => {
   try {

@@ -1,5 +1,5 @@
 /**
- * Canonical RBAC permission catalog for the ERP.
+ * Canonical RBAC permission catalog for CNC & VMC Manufacturing ERP.
  * permission_code format: {module}.{action}
  */
 const SYSTEM_PERMISSIONS = [
@@ -14,12 +14,7 @@ const SYSTEM_PERMISSIONS = [
   { module: 'Roles', name: 'Create', permission_code: 'roles.create', description: 'Create new roles' },
   { module: 'Roles', name: 'Edit', permission_code: 'roles.edit', description: 'Edit roles and change status' },
   { module: 'Roles', name: 'Delete', permission_code: 'roles.delete', description: 'Delete roles' },
-  {
-    module: 'Roles',
-    name: 'Manage Permissions',
-    permission_code: 'roles.manage_permissions',
-    description: 'Assign and remove permissions for roles',
-  },
+  { module: 'Roles', name: 'Manage Permissions', permission_code: 'roles.manage_permissions', description: 'Assign and remove permissions for roles' },
 
   // Permissions
   { module: 'Permissions', name: 'View', permission_code: 'permissions.view', description: 'View permission master' },
@@ -32,185 +27,129 @@ const SYSTEM_PERMISSIONS = [
   { module: 'Customers', name: 'Create', permission_code: 'customers.create', description: 'Create customers' },
   { module: 'Customers', name: 'Edit', permission_code: 'customers.edit', description: 'Edit customers' },
   { module: 'Customers', name: 'Delete', permission_code: 'customers.delete', description: 'Delete customers' },
-  { module: 'Customers', name: 'Assign Rate', permission_code: 'customers.rate.manage', description: 'Set customer-wise unit rate for automatic job charging' },
 
-  // Inquiries
-  { module: 'Inquiries', name: 'View', permission_code: 'inquiries.view', description: 'View inquiries and drawings' },
+  // Stage 1: Inquiries & Quotations
+  { module: 'Inquiries', name: 'View', permission_code: 'inquiries.view', description: 'View inquiries, drawings, and quotes' },
   { module: 'Inquiries', name: 'Create', permission_code: 'inquiries.create', description: 'Create inquiries and upload drawings' },
-  { module: 'Inquiries', name: 'Edit', permission_code: 'inquiries.edit', description: 'Edit inquiries and approve drawings' },
+  { module: 'Inquiries', name: 'Edit', permission_code: 'inquiries.edit', description: 'Edit inquiries and revise quotes' },
   { module: 'Inquiries', name: 'Delete', permission_code: 'inquiries.delete', description: 'Delete inquiries' },
-  { module: 'Inquiries', name: 'Approve', permission_code: 'inquiries.approve', description: 'Approve inquiry drawings' },
+  { module: 'Inquiries', name: 'Approve', permission_code: 'inquiries.approve', description: 'Approve drawings & customer quotes' },
 
-  // Quotation
-  { module: 'Quotation', name: 'View', permission_code: 'quotation.view', description: 'View quotations and estimations' },
-  { module: 'Quotation', name: 'Create', permission_code: 'quotation.create', description: 'Create quotations' },
-  { module: 'Quotation', name: 'Edit', permission_code: 'quotation.edit', description: 'Edit quotations' },
-  { module: 'Quotation', name: 'Approve', permission_code: 'quotation.approve', description: 'Approve quotations' },
+  { module: 'Quotation', name: 'View', permission_code: 'quotation.view', description: 'View quotations and cost estimations' },
+  { module: 'Quotation', name: 'Create', permission_code: 'quotation.create', description: 'Create quotations and cost sheets' },
+  { module: 'Quotation', name: 'Edit', permission_code: 'quotation.edit', description: 'Revise quotations' },
+  { module: 'Quotation', name: 'Approve', permission_code: 'quotation.approve', description: 'Approve quotations and convert to Route Card' },
   { module: 'Quotation', name: 'Delete', permission_code: 'quotation.delete', description: 'Delete quotations' },
 
-  // Job Card
-  { module: 'Job Card', name: 'View', permission_code: 'jobcards.view', description: 'View assigned job cards' },
-  { module: 'Job Card', name: 'View All', permission_code: 'jobcards.view_all', description: 'View all job cards regardless of assignment' },
-  { module: 'Job Card', name: 'Create', permission_code: 'jobcards.create', description: 'Create job cards' },
-  { module: 'Job Card', name: 'Edit', permission_code: 'jobcards.edit', description: 'Edit job cards and processes' },
-  { module: 'Job Card', name: 'Assign', permission_code: 'jobcards.assign', description: 'Assign operators to job cards' },
-  { module: 'Job Card', name: 'Print', permission_code: 'jobcards.print', description: 'Print job cards' },
+  // Stage 2-11: Route Cards (Job Cards)
+  { module: 'Route Cards', name: 'View', permission_code: 'route_cards.view', description: 'View route cards and live status' },
+  { module: 'Route Cards', name: 'Create', permission_code: 'route_cards.create', description: 'Create route cards from PO or Quote' },
+  { module: 'Route Cards', name: 'Edit', permission_code: 'route_cards.edit', description: 'Edit route cards and upload attachments' },
+  { module: 'Route Cards', name: 'Print', permission_code: 'route_cards.print', description: 'Print route cards, challans, and certificates' },
 
-  // Production
-  { module: 'Production', name: 'View', permission_code: 'production.view', description: 'View production reports and analytics' },
-  { module: 'Production', name: 'Create', permission_code: 'production.create', description: 'Create production reports' },
-  { module: 'Production', name: 'Edit', permission_code: 'production.edit', description: 'Edit production reports' },
+  // Stage-Gate Workflow Permissions
+  { module: 'Workflow', name: 'RM Issue Manage', permission_code: 'workflow.rm.manage', description: 'Issue or return raw material for route cards' },
+  { module: 'Workflow', name: 'RM QC Gate', permission_code: 'workflow.rm_qc.manage', description: 'Inspect RM grade/heat no. and pass/fail RM QC gate' },
+  { module: 'Workflow', name: 'Heat Treatment Manage', permission_code: 'workflow.heat_treatment.manage', description: 'Manage 5-stage Heat Treatment & vendor challans' },
+  { module: 'Workflow', name: 'Roughing Manage', permission_code: 'workflow.roughing.manage', description: 'Log Roughing machine, operator, time & output qty' },
+  { module: 'Workflow', name: 'CNC Manage', permission_code: 'workflow.cnc.manage', description: 'Log CNC machining runs and output qty' },
+  { module: 'Workflow', name: 'CNC QC Gate', permission_code: 'workflow.cnc_qc.manage', description: 'Pass, rework, or reject CNC QC gate' },
+  { module: 'Workflow', name: 'VMC Manage', permission_code: 'workflow.vmc.manage', description: 'Log VMC machining runs and output qty' },
+  { module: 'Workflow', name: 'VMC QC Gate', permission_code: 'workflow.vmc_qc.manage', description: 'Pass, rework, or reject VMC QC gate' },
+  { module: 'Workflow', name: 'Coating Manage', permission_code: 'workflow.coating.manage', description: 'Manage in-house or vendor coating and challans' },
+  { module: 'Workflow', name: 'Final Inspection Gate', permission_code: 'workflow.final_inspection.manage', description: 'Perform final dimensional/visual/coating QC sign-off' },
+  { module: 'Workflow', name: 'Marking Manage', permission_code: 'workflow.marking.manage', description: 'Record part marking, serial numbers, and QR traceability' },
+  { module: 'Workflow', name: 'Dispatch Manage', permission_code: 'workflow.dispatch.manage', description: 'Generate packing list, delivery challan, gate pass & dispatch' },
+  { module: 'Workflow', name: 'Scrap Logs View', permission_code: 'scrap_logs.view', description: 'View scrap and rejection logs' },
 
-  // Production Workflow Stages
-  { module: 'Production Workflow', name: 'Pending View', permission_code: 'production.pending.view', description: 'View pending production jobs' },
-  { module: 'Production Workflow', name: 'Pending Manage', permission_code: 'production.pending.manage', description: 'Assign and start pending jobs' },
-  { module: 'Production Workflow', name: 'Cutting View', permission_code: 'production.cutting.view', description: 'View cutting stage jobs' },
-  { module: 'Production Workflow', name: 'Cutting Manage', permission_code: 'production.cutting.manage', description: 'Update, pause, and complete cutting' },
-  { module: 'Production Workflow', name: 'Cutting QC View', permission_code: 'production.cutting_qc.view', description: 'View cutting QC jobs' },
-  { module: 'Production Workflow', name: 'Cutting QC Manage', permission_code: 'production.cutting_qc.manage', description: 'Pass or reject cutting QC' },
-  { module: 'Production Workflow', name: 'Bending View', permission_code: 'production.bending.view', description: 'View bending stage jobs' },
-  { module: 'Production Workflow', name: 'Bending Manage', permission_code: 'production.bending.manage', description: 'Manage bending operations' },
-  { module: 'Production Workflow', name: 'Bending QC View', permission_code: 'production.bending_qc.view', description: 'View bending QC jobs' },
-  { module: 'Production Workflow', name: 'Bending QC Manage', permission_code: 'production.bending_qc.manage', description: 'Pass or reject bending QC' },
-  { module: 'Production Workflow', name: 'Charges View', permission_code: 'production.charges.view', description: 'View jobs awaiting charge marking' },
-  { module: 'Production Workflow', name: 'Charges Manage', permission_code: 'production.charges.manage', description: 'Mark job qty and unit price before invoicing' },
-  { module: 'Production Workflow', name: 'Invoicing View', permission_code: 'production.invoicing.view', description: 'View invoicing stage jobs' },
-  { module: 'Production Workflow', name: 'Invoicing Manage', permission_code: 'production.invoicing.manage', description: 'Generate and print invoices' },
-  { module: 'Production Workflow', name: 'Dispatch View', permission_code: 'production.dispatch.view', description: 'View dispatch stage jobs assigned to the user' },
-  { module: 'Production Workflow', name: 'Dispatch Assign', permission_code: 'production.dispatch.assign', description: 'After invoicing, assign jobs to a dispatch user' },
-  { module: 'Production Workflow', name: 'Dispatch Manage', permission_code: 'production.dispatch.manage', description: 'Generate challan and mark dispatched for assigned jobs' },
-  { module: 'Production Workflow', name: 'Completed View', permission_code: 'production.completed.view', description: 'View completed jobs (read only)' },
+  // Raw Material Inventory
+  { module: 'RM Inventory', name: 'View', permission_code: 'rm_inventory.view', description: 'View raw material stock and heat numbers' },
+  { module: 'RM Inventory', name: 'Manage', permission_code: 'rm_inventory.manage', description: 'Add, adjust, and issue raw material stock' },
 
-  // Invoice
-  { module: 'Invoice', name: 'View', permission_code: 'invoice.view', description: 'View invoices' },
-  { module: 'Invoice', name: 'Create', permission_code: 'invoice.create', description: 'Create invoices' },
+  // Invoice & Billing
+  { module: 'Invoice', name: 'View', permission_code: 'invoice.view', description: 'View GST invoices and delivery challans' },
+  { module: 'Invoice', name: 'Create', permission_code: 'invoice.create', description: 'Create GST invoices and merge route cards' },
   { module: 'Invoice', name: 'Edit', permission_code: 'invoice.edit', description: 'Edit invoices' },
   { module: 'Invoice', name: 'Approve', permission_code: 'invoice.approve', description: 'Approve invoices' },
   { module: 'Invoice', name: 'Delete', permission_code: 'invoice.delete', description: 'Delete invoices' },
 
   // Payments
   { module: 'Payments', name: 'View', permission_code: 'payments.view', description: 'View payments' },
-  { module: 'Payments', name: 'Create', permission_code: 'payments.create', description: 'Record payments' },
+  { module: 'Payments', name: 'Create', permission_code: 'payments.create', description: 'Record customer payments' },
   { module: 'Payments', name: 'Edit', permission_code: 'payments.edit', description: 'Edit payments' },
   { module: 'Payments', name: 'Delete', permission_code: 'payments.delete', description: 'Delete payments' },
 
-  // Dispatch
-  { module: 'Dispatch', name: 'View', permission_code: 'dispatch.view', description: 'View dispatch records' },
-  { module: 'Dispatch', name: 'Create', permission_code: 'dispatch.create', description: 'Create dispatch records' },
+  // Reports & Dashboard
+  { module: 'Reports', name: 'View', permission_code: 'reports.view', description: 'View live dashboard, batch traceability, and profitability reports' },
 
   // Machines
-  { module: 'Machines', name: 'View', permission_code: 'machines.view', description: 'View machines' },
+  { module: 'Machines', name: 'View', permission_code: 'machines.view', description: 'View CNC/VMC/Roughing machines' },
   { module: 'Machines', name: 'Create', permission_code: 'machines.create', description: 'Create machines' },
-  { module: 'Machines', name: 'Edit', permission_code: 'machines.edit', description: 'Edit machines' },
+  { module: 'Machines', name: 'Edit', permission_code: 'machines.edit', description: 'Edit machines and hourly rates' },
   { module: 'Machines', name: 'Delete', permission_code: 'machines.delete', description: 'Delete machines' },
 
-  // Units
+  // Units & Materials
   { module: 'Units', name: 'View', permission_code: 'units.view', description: 'View unit master' },
   { module: 'Units', name: 'Create', permission_code: 'units.create', description: 'Create units' },
   { module: 'Units', name: 'Edit', permission_code: 'units.edit', description: 'Edit units' },
   { module: 'Units', name: 'Delete', permission_code: 'units.delete', description: 'Delete units' },
 
-  // Materials
-  { module: 'Materials', name: 'View', permission_code: 'materials.view', description: 'View material master' },
+  { module: 'Materials', name: 'View', permission_code: 'materials.view', description: 'View material grade master' },
   { module: 'Materials', name: 'Create', permission_code: 'materials.create', description: 'Create materials' },
   { module: 'Materials', name: 'Edit', permission_code: 'materials.edit', description: 'Edit materials' },
   { module: 'Materials', name: 'Delete', permission_code: 'materials.delete', description: 'Delete materials' },
 
-  // Sheet Inventory
-  { module: 'Sheet Inventory', name: 'View', permission_code: 'sheet_inventory.view', description: 'View sheet stock inventory' },
-  { module: 'Sheet Inventory', name: 'Manage', permission_code: 'sheet_inventory.manage', description: 'Add stock and adjust sheet inventory' },
-
-  // Customer Inventory
-  { module: 'Customer Inventory', name: 'View', permission_code: 'customer_inventory.view', description: 'View customer-wise sheet stock inventory' },
-  { module: 'Customer Inventory', name: 'Manage', permission_code: 'customer_inventory.manage', description: 'Add stock and adjust customer sheet inventory' },
-
-  // Vendors
+  // Vendors, Items, Prices & Purchase Orders
   { module: 'Vendors', name: 'View', permission_code: 'vendors.view', description: 'View vendor master' },
   { module: 'Vendors', name: 'Create', permission_code: 'vendors.create', description: 'Create vendors' },
   { module: 'Vendors', name: 'Edit', permission_code: 'vendors.edit', description: 'Edit vendors' },
   { module: 'Vendors', name: 'Delete', permission_code: 'vendors.delete', description: 'Delete vendors' },
 
-  // Items
   { module: 'Items', name: 'View', permission_code: 'items.view', description: 'View item master' },
   { module: 'Items', name: 'Create', permission_code: 'items.create', description: 'Create items' },
   { module: 'Items', name: 'Edit', permission_code: 'items.edit', description: 'Edit items' },
   { module: 'Items', name: 'Delete', permission_code: 'items.delete', description: 'Delete items' },
 
-  // Vendor Item Prices
-  {
-    module: 'Vendor Item Prices',
-    name: 'View',
-    permission_code: 'vendor_item_prices.view',
-    description: 'View vendor item price list',
-  },
-  {
-    module: 'Vendor Item Prices',
-    name: 'Create',
-    permission_code: 'vendor_item_prices.create',
-    description: 'Create vendor item prices',
-  },
-  {
-    module: 'Vendor Item Prices',
-    name: 'Edit',
-    permission_code: 'vendor_item_prices.edit',
-    description: 'Edit vendor item prices',
-  },
-  {
-    module: 'Vendor Item Prices',
-    name: 'Delete',
-    permission_code: 'vendor_item_prices.delete',
-    description: 'Delete vendor item prices',
-  },
+  { module: 'Vendor Item Prices', name: 'View', permission_code: 'vendor_item_prices.view', description: 'View vendor item price list' },
+  { module: 'Vendor Item Prices', name: 'Create', permission_code: 'vendor_item_prices.create', description: 'Create vendor item prices' },
+  { module: 'Vendor Item Prices', name: 'Edit', permission_code: 'vendor_item_prices.edit', description: 'Edit vendor item prices' },
+  { module: 'Vendor Item Prices', name: 'Delete', permission_code: 'vendor_item_prices.delete', description: 'Delete vendor item prices' },
 
-  // Purchase Orders
-  {
-    module: 'Purchase Orders',
-    name: 'View',
-    permission_code: 'purchase_orders.view',
-    description: 'View purchase orders',
-  },
-  {
-    module: 'Purchase Orders',
-    name: 'Create',
-    permission_code: 'purchase_orders.create',
-    description: 'Create purchase orders',
-  },
-  {
-    module: 'Purchase Orders',
-    name: 'Edit',
-    permission_code: 'purchase_orders.edit',
-    description: 'Edit purchase orders',
-  },
-  {
-    module: 'Purchase Orders',
-    name: 'Delete',
-    permission_code: 'purchase_orders.delete',
-    description: 'Delete purchase orders',
-  },
+  { module: 'Purchase Orders', name: 'View', permission_code: 'purchase_orders.view', description: 'View vendor purchase orders' },
+  { module: 'Purchase Orders', name: 'Create', permission_code: 'purchase_orders.create', description: 'Create vendor purchase orders' },
+  { module: 'Purchase Orders', name: 'Edit', permission_code: 'purchase_orders.edit', description: 'Edit & receive purchase orders into RM stock' },
+  { module: 'Purchase Orders', name: 'Delete', permission_code: 'purchase_orders.delete', description: 'Delete purchase orders' },
 
   // Email
-  {
-    module: 'Email',
-    name: 'View History',
-    permission_code: 'email.history.view',
-    description: 'View email notification history',
-  },
-  {
-    module: 'Email',
-    name: 'Resend',
-    permission_code: 'email.history.resend',
-    description: 'Manually resend failed emails',
-  },
-  {
-    module: 'Email',
-    name: 'Manage Settings',
-    permission_code: 'email.settings.manage',
-    description: 'Configure email reminder and branding settings',
-  },
+  { module: 'Email', name: 'View History', permission_code: 'email.history.view', description: 'View email & WhatsApp notification history' },
+  { module: 'Email', name: 'Resend', permission_code: 'email.history.resend', description: 'Manually resend failed emails' },
+  { module: 'Email', name: 'Manage Settings', permission_code: 'email.settings.manage', description: 'Configure email reminder and branding settings' },
 ];
 
-const PO_MANAGER_PERMISSION_CODES = [
+const SALES_PLANNER_PERMISSION_CODES = [
+  'customers.view',
+  'customers.create',
+  'customers.edit',
+  'inquiries.view',
+  'inquiries.create',
+  'inquiries.edit',
+  'inquiries.approve',
+  'quotation.view',
+  'quotation.create',
+  'quotation.edit',
+  'quotation.approve',
+  'route_cards.view',
+  'route_cards.create',
+  'route_cards.edit',
+  'route_cards.print',
+  'rm_inventory.view',
+  'machines.view',
+  'reports.view',
+];
+
+const STORE_OFFICER_PERMISSION_CODES = [
   'units.view',
+  'materials.view',
   'vendors.view',
   'items.view',
   'vendor_item_prices.view',
@@ -219,135 +158,77 @@ const PO_MANAGER_PERMISSION_CODES = [
   'purchase_orders.view',
   'purchase_orders.create',
   'purchase_orders.edit',
+  'rm_inventory.view',
+  'rm_inventory.manage',
+  'route_cards.view',
+  'workflow.rm.manage',
 ];
 
-const DESIGNER_PERMISSION_CODES = [
+const QC_INSPECTOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.print',
+  'rm_inventory.view',
+  'workflow.rm_qc.manage',
+  'workflow.cnc_qc.manage',
+  'workflow.vmc_qc.manage',
+  'workflow.final_inspection.manage',
+  'scrap_logs.view',
+];
+
+const PRODUCTION_COORDINATOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.edit',
+  'route_cards.print',
+  'rm_inventory.view',
+  'vendors.view',
+  'machines.view',
+  'workflow.heat_treatment.manage',
+  'workflow.roughing.manage',
+  'workflow.cnc.manage',
+  'workflow.vmc.manage',
+  'workflow.coating.manage',
+  'scrap_logs.view',
+  'reports.view',
+];
+
+const MACHINE_OPERATOR_PERMISSION_CODES = [
+  'route_cards.view',
+  'machines.view',
+  'workflow.roughing.manage',
+  'workflow.cnc.manage',
+  'workflow.vmc.manage',
+];
+
+const MARKING_DISPATCH_PERMISSION_CODES = [
+  'route_cards.view',
+  'route_cards.print',
   'customers.view',
-  'inquiries.view',
-  'inquiries.create',
-  'inquiries.edit',
-  'quotation.view',
-  'quotation.create',
-  'quotation.edit',
-  'jobcards.view',
-  'jobcards.create',
-  'jobcards.edit',
-  'jobcards.assign',
-  'jobcards.print',
-  'production.pending.view',
-  'production.pending.manage',
-  'production.cutting.view',
-  'production.cutting.manage',
-  'production.cutting_qc.view',
-  'production.cutting_qc.manage',
-  'production.bending.view',
-  'production.bending.manage',
-  'production.bending_qc.view',
-  'production.bending_qc.manage',
-  'production.charges.view',
-  'production.charges.manage',
-  'production.invoicing.view',
-  'production.invoicing.manage',
-  'production.dispatch.view',
-  'production.dispatch.assign',
-  'production.dispatch.manage',
-  'production.completed.view',
-  'production.view',
-  'production.create',
-  'production.edit',
-];
-
-const OPERATOR_PERMISSION_CODES = [
-  'jobcards.view',
-  'jobcards.edit',
-  'production.pending.view',
-  'production.cutting.view',
-  'production.cutting.manage',
-  'production.cutting_qc.view',
-  'production.bending.view',
-  'production.bending.manage',
-  'production.bending_qc.view',
-  'production.completed.view',
-];
-
-const CUTTING_OPERATOR_PERMISSION_CODES = [
-  'jobcards.view',
-  'jobcards.edit',
-  'production.pending.view',
-  'production.cutting.view',
-  'production.cutting.manage',
-  'production.completed.view',
-];
-
-const BENDING_OPERATOR_PERMISSION_CODES = [
-  'jobcards.view',
-  'jobcards.edit',
-  'production.bending.view',
-  'production.bending.manage',
-  'production.completed.view',
-];
-
-const CUTTING_QC_PERMISSION_CODES = [
-  'jobcards.view',
-  'production.cutting_qc.view',
-  'production.cutting_qc.manage',
-  'production.completed.view',
-];
-
-const BENDING_QC_PERMISSION_CODES = [
-  'jobcards.view',
-  'production.bending_qc.view',
-  'production.bending_qc.manage',
-  'production.completed.view',
-];
-
-const SUPERVISOR_PERMISSION_CODES = [
-  'jobcards.view',
-  'jobcards.view_all',
-  'jobcards.assign',
-  'jobcards.print',
-  'production.pending.view',
-  'production.cutting.view',
-  'production.cutting_qc.view',
-  'production.bending.view',
-  'production.bending_qc.view',
-  'production.charges.view',
-  'production.invoicing.view',
-  'production.dispatch.view',
-  'production.dispatch.assign',
-  'production.dispatch.manage',
-  'production.completed.view',
-  'production.view',
-];
-
-const DISPATCH_SUPERVISOR_PERMISSION_CODES = [
-  'jobcards.view',
-  'jobcards.print',
-  'production.dispatch.view',
-  'production.dispatch.manage',
-  'production.completed.view',
+  'invoice.view',
+  'workflow.marking.manage',
+  'workflow.dispatch.manage',
 ];
 
 const ACCOUNTANT_PERMISSION_CODES = [
-  'jobcards.view',
-  'jobcards.print',
-  'production.charges.view',
-  'production.charges.manage',
-  'production.invoicing.view',
-  'production.invoicing.manage',
-  'production.completed.view',
+  'customers.view',
+  'route_cards.view',
+  'route_cards.print',
+  'invoice.view',
+  'invoice.create',
+  'invoice.edit',
+  'invoice.approve',
+  'payments.view',
+  'payments.create',
+  'payments.edit',
+  'reports.view',
 ];
 
 module.exports = {
   SYSTEM_PERMISSIONS,
-  PO_MANAGER_PERMISSION_CODES,
-  DESIGNER_PERMISSION_CODES,
-  OPERATOR_PERMISSION_CODES,
-  CUTTING_OPERATOR_PERMISSION_CODES,
-  BENDING_OPERATOR_PERMISSION_CODES,
-  CUTTING_QC_PERMISSION_CODES,
-  BENDING_QC_PERMISSION_CODES,
-  DISPATCH_SUPERVISOR_PERMISSION_CODES,
-  SUPERVISOR_PERMISSION_CODES,
+  SALES_PLANNER_PERMISSION_CODES,
+  STORE_OFFICER_PERMISSION_CODES,
+  QC_INSPECTOR_PERMISSION_CODES,
+  PRODUCTION_COORDINATOR_PERMISSION_CODES,
+  MACHINE_OPERATOR_PERMISSION_CODES,
+  MARKING_DISPATCH_PERMISSION_CODES,
   ACCOUNTANT_PERMISSION_CODES,
 };

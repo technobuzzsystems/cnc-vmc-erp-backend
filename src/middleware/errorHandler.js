@@ -1,8 +1,10 @@
 const { HttpError } = require('../utils/errors');
 
 function errorHandler(err, req, res, next) {
-  // Log the error stack in development or for server errors
-  if (!err.status || err.status === 500) {
+  const resolvedStatus = err.status || err.statusCode || 500;
+
+  // Log the error stack for 500 server errors
+  if (resolvedStatus === 500) {
     console.error(`[Error] ${err.message}`, err.stack);
   }
 
@@ -20,9 +22,8 @@ function errorHandler(err, req, res, next) {
   }
 
   // Fallback
-  const status = err.status || 500;
-  const message = status === 500 ? 'Internal Server Error' : err.message;
-  res.status(status).json({ error: message });
+  const message = resolvedStatus === 500 ? 'Internal Server Error' : err.message;
+  res.status(resolvedStatus).json({ error: message });
 }
 
 module.exports = errorHandler;

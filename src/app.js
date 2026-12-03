@@ -2,14 +2,16 @@ const express = require('express');
 const cors = require('cors');
 const compression = require('compression');
 const path = require('path');
+const cookieParser = require('cookie-parser');
 require('./config/loadEnv');
 
 const authRoutes = require('./routes/auth.routes');
 const customerRoutes = require('./routes/customer.routes');
-const jobCardRoutes = require('./routes/jobcard.routes');
-const productionRoutes = require('./routes/production.routes');
 const inquiryRoutes = require('./routes/inquiry.routes');
+const routeCardRoutes = require('./routes/routeCard.routes');
+const rmInventoryRoutes = require('./routes/rmInventory.routes');
 const billingRoutes = require('./routes/billing.routes');
+const pdfRoutes = require('./routes/pdf.routes');
 const machineRoutes = require('./routes/machine.routes');
 const unitRoutes = require('./routes/unit.routes');
 const materialRoutes = require('./routes/material.routes');
@@ -22,26 +24,19 @@ const permissionRoutes = require('./routes/permission.routes');
 const roleRoutes = require('./routes/role.routes');
 const userRoutes = require('./routes/user.routes');
 const dashboardRoutes = require('./routes/dashboard.routes');
-const qcInspectionRoutes = require('./routes/qc-inspection.routes');
 const storageRoutes = require('./routes/storage.routes');
-const sheetInventoryRoutes = require('./routes/sheetInventory.routes');
-const customerInventoryRoutes = require('./routes/customerInventory.routes');
 const emailRoutes = require('./routes/email.routes');
 const adminNotificationRoutes = require('./routes/adminNotification.routes');
 const searchRoutes = require('./routes/search.routes');
-const chatRoutes = require('./routes/chat.routes');
 const { swaggerUi, swaggerSpec } = require('./config/swagger');
-const cookieParser = require('cookie-parser');
 const securityMiddleware = require('./middleware/security.middleware');
+const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
 
-// Trust reverse proxy (useful for rate limiting when behind Angular dev server/Nginx)
 app.set('trust proxy', 1);
 
-const allowedOrigins = (
-  process.env.CORS_ORIGINS || 'http://localhost:4200,http://localhost:3000'
-)
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:4200,http://localhost:3000')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
@@ -49,7 +44,6 @@ const allowedOrigins = (
 app.use(
   cors({
     origin(origin, callback) {
-      // Allow non-browser clients and same-origin requests with no Origin header.
       if (!origin || allowedOrigins.includes(origin)) {
         callback(null, true);
         return;
@@ -60,7 +54,6 @@ app.use(
   })
 );
 
-// Security Middlewares
 app.use(compression());
 app.use(securityMiddleware.helmet);
 app.use(securityMiddleware.xss);
@@ -69,23 +62,34 @@ app.use(cookieParser());
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ limit: '5mb', extended: true }));
 
-// Serve uploaded drawing files
+// Static local uploads (Drawings, Customer POs, Mill Test Certificates)
 app.use('/uploads', express.static(path.join(__dirname, '../uploads'), { maxAge: '1d' }));
 
 // Swagger API Documentation
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
-// Routes
+// Core Auth & RBAC Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/customers', customerRoutes);
-app.use('/api/job-cards', jobCardRoutes);
-app.use('/api/production-reports', productionRoutes);
+app.use('/api', rolePermissionRoutes);
+app.use('/api/permissions', permissionRoutes);
+app.use('/api/roles', roleRoutes);
+app.use('/api/users', userRoutes);
+
+// Stage 1: Quotations & Inquiries
 app.use('/api/inquiries', inquiryRoutes);
-app.use('/api/storage', storageRoutes);
-app.use('/api/sheet-inventory', sheetInventoryRoutes);
-app.use('/api/customer-inventory', customerInventoryRoutes);
-app.use('/api/email', emailRoutes);
+
+// Stages 2-11: CNC & VMC Stage-Gate Route Cards & Raw Material Inventory
+app.use('/api/route-cards', routeCardRoutes);
+app.use('/api/rm-inventory', rmInventoryRoutes);
+
+// Stage 11: Billing, GST Invoicing, Payments & Profitability
 app.use('/api', billingRoutes);
+
+// Server-Side PDF Generation (Quotation, Route Card, Challans, QC Cert, Dispatch Pack, GST Invoice)
+app.use('/api/pdf', pdfRoutes);
+
+// Master Data & Procurement
+app.use('/api/customers', customerRoutes);
 app.use('/api/machines', machineRoutes);
 app.use('/api/units', unitRoutes);
 app.use('/api/materials', materialRoutes);
@@ -93,23 +97,24 @@ app.use('/api/vendors', vendorRoutes);
 app.use('/api/items', itemRoutes);
 app.use('/api/vendor-item-prices', vendorItemPriceRoutes);
 app.use('/api/purchase-orders', purchaseOrderRoutes);
-app.use('/api', rolePermissionRoutes);
-app.use('/api/permissions', permissionRoutes);
-app.use('/api/roles', roleRoutes);
-app.use('/api/users', userRoutes);
+
+// Management Dashboard, Search, Storage, Email & Notifications
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/search', searchRoutes);
-app.use('/api', qcInspectionRoutes);
+app.use('/api/storage', storageRoutes);
+app.use('/api/email', emailRoutes);
 app.use('/api/admin-notifications', adminNotificationRoutes);
-app.use('/api/chat', chatRoutes);
 
-// Root endpoint
+// Health / Root endpoint
 app.get('/', (req, res) => {
-  res.json({ message: 'Laser & Bending ERP API v1.0.0 is online.' });
+  res.json({
+    service: 'CNC & VMC Manufacturing ERP API',
+    version: '2.0.0',
+    workflow: '11-Stage Stage-Gate Route Card',
+    status: 'online',
+  });
 });
 
-// Error handling middleware
-const errorHandler = require('./middleware/errorHandler');
 app.use(errorHandler);
 
 module.exports = app;

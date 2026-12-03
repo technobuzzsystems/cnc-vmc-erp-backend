@@ -10,7 +10,7 @@ router.put('/settings', authorize('email.settings.manage'), emailController.upda
 router.get('/smtp/verify', authorize('email.settings.manage'), emailController.verifySmtp);
 router.post('/reminders/run', authorize('email.settings.manage'), emailController.runReminders);
 router.post('/reminders/manual', authorize('email.settings.manage', 'customers.view'), emailController.sendManualReminder);
-router.post('/dispatch/:jobCardId', authorize('email.settings.manage'), emailController.sendDispatchTest);
+router.post('/dispatch/:routeCardId', authorize('email.settings.manage'), emailController.sendDispatchTest);
 
 router.get('/history', authorize('email.history.view'), emailController.listHistory);
 router.get('/history/:id', authorize('email.history.view'), emailController.getHistoryById);

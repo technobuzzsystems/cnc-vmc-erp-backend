@@ -76,20 +76,6 @@ function validateCustomer(data, isUpdate = false) {
     }
   }
 
-  const rateFields = [
-    { key: 'cutting_rate', label: 'Cutting rate' },
-  ];
-
-  rateFields.forEach(({ key, label }) => {
-    if (data[key] !== undefined && data[key] !== null && data[key] !== '') {
-      const normalized = normalizeDecimalInput(data[key]);
-      const rate = normalized != null ? Number(normalized) : NaN;
-      if (Number.isNaN(rate) || rate <= 0) {
-        errors.push(`${label} must be a positive number`);
-      }
-    }
-  });
-
   return errors;
 }
 

@@ -1,5 +1,4 @@
 const { sequelize } = require('../config/database');
-const { formatDecimalValue } = require('./decimalHelpers');
 
 async function generateCustomerCode() {
   const [result] = await sequelize.query(
@@ -10,8 +9,6 @@ async function generateCustomerCode() {
   const nextSeq = (parseInt(result?.max_seq, 10) || 0) + 1;
   return `CUS-${String(nextSeq).padStart(6, '0')}`;
 }
-
-const CUSTOMER_RATE_FIELDS = ['cutting_rate'];
 
 const CUSTOMER_LIST_ATTRIBUTES = [
   'id',
@@ -28,14 +25,12 @@ const CUSTOMER_LIST_ATTRIBUTES = [
   'is_blocked',
   'blocked_at',
   'blocked_reason',
-  ...CUSTOMER_RATE_FIELDS,
   'created_at',
   'updated_at',
 ];
 
 const CUSTOMER_DETAIL_ATTRIBUTES = [
   ...CUSTOMER_LIST_ATTRIBUTES,
-  'address',
   'blocked_by',
   'unblocked_at',
   'unblocked_by',
@@ -61,28 +56,9 @@ function formatCustomerResponse(customer) {
     blocked_by: plain.blocked_by ?? null,
     unblocked_at: plain.unblocked_at ?? null,
     unblocked_by: plain.unblocked_by ?? null,
-    cutting_rate: formatDecimalValue(plain.cutting_rate),
     created_at: plain.created_at,
     updated_at: plain.updated_at,
   };
-}
-
-function redactCustomerRateFields(formatted) {
-  if (!formatted || typeof formatted !== 'object') {
-    return formatted;
-  }
-  const redacted = { ...formatted };
-  CUSTOMER_RATE_FIELDS.forEach((field) => delete redacted[field]);
-  return redacted;
-}
-
-function formatCustomerResponseForUser(customer, canManageRate) {
-  const formatted = formatCustomerResponse(customer);
-  return canManageRate ? formatted : redactCustomerRateFields(formatted);
-}
-
-function formatCustomerListResponse(customer, canManageRate = true) {
-  return formatCustomerResponseForUser(customer, canManageRate);
 }
 
 function formatLedgerInvoice(invoice) {
@@ -125,13 +101,9 @@ function formatLedgerPayment(payment) {
 
 module.exports = {
   generateCustomerCode,
-  CUSTOMER_RATE_FIELDS,
   CUSTOMER_LIST_ATTRIBUTES,
   CUSTOMER_DETAIL_ATTRIBUTES,
   formatCustomerResponse,
-  formatCustomerResponseForUser,
-  redactCustomerRateFields,
-  formatCustomerListResponse,
   formatLedgerInvoice,
   formatLedgerPayment,
 };

@@ -22,7 +22,7 @@ const EmailSetting = sequelize.define('EmailSetting', {
   dispatch_subject: {
     type: DataTypes.STRING(500),
     allowNull: false,
-    defaultValue: 'Your Order Has Been Dispatched | Laser ERP',
+    defaultValue: 'Your Order Has Been Dispatched | CNC & VMC ERP',
   },
   reminder_subject: {
     type: DataTypes.STRING(500),
@@ -49,7 +49,7 @@ const EmailSetting = sequelize.define('EmailSetting', {
   contact_email: {
     type: DataTypes.STRING(255),
     allowNull: true,
-    defaultValue: 'demo@lasererp.com',
+    defaultValue: 'sales@cncvmcerp.com',
   },
   contact_address: {
     type: DataTypes.TEXT,
@@ -58,7 +58,7 @@ const EmailSetting = sequelize.define('EmailSetting', {
   contact_website: {
     type: DataTypes.STRING(255),
     allowNull: true,
-    defaultValue: 'www.lasererp.com',
+    defaultValue: 'www.cncvmcerp.com',
   },
   dispatch_template: {
     type: DataTypes.TEXT,

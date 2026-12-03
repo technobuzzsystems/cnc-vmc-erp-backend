@@ -1,10 +1,20 @@
 const INQUIRY_SOURCES = ['Email', 'WhatsApp', 'Manual'];
-const INQUIRY_STATUSES = ['Received', 'Estimated', 'Quoted', 'Approved', 'Rejected'];
+const INQUIRY_STATUSES = [
+  'Draft',
+  'Received',
+  'Estimated',
+  'Quoted',
+  'Revised',
+  'Approved',
+  'Converted',
+  'Rejected',
+  'Closed',
+];
 const ALLOWED_SORT_FIELDS = ['created_at', 'status', 'source'];
-const ALLOWED_FILE_TYPES = ['PDF', 'DXF', 'DWG', 'PNG', 'JPG', 'JPEG'];
+const ALLOWED_FILE_TYPES = ['PDF', 'DXF', 'DWG', 'STEP', 'STP', 'IGES', 'IGS', 'PNG', 'JPG', 'JPEG'];
 const MAX_NOTES_LENGTH = 5000;
 
-const { isValidPositiveInteger } = require('../validations/customer.validation');
+const { isValidPositiveInteger } = require('./customer.validation');
 
 function validateDrawingId(id) {
   if (!isValidPositiveInteger(id)) {
@@ -112,8 +122,14 @@ function validateDrawingUpload(data) {
 function validateEstimationInput(data) {
   const errors = [];
 
-  if (!data.drawing_id || !isValidPositiveInteger(data.drawing_id)) {
-    errors.push('A valid drawing_id is required');
+  if (!data.inquiry_id && !data.drawing_id) {
+    errors.push('Either inquiry_id or drawing_id is required');
+  }
+
+  if (data.drawing_id !== undefined && data.drawing_id !== null && data.drawing_id !== '') {
+    if (!isValidPositiveInteger(data.drawing_id)) {
+      errors.push('drawing_id must be a valid positive integer');
+    }
   }
 
   if (data.inquiry_id !== undefined && data.inquiry_id !== null && data.inquiry_id !== '') {
@@ -123,23 +139,28 @@ function validateEstimationInput(data) {
   }
 
   const numericFields = [
-    'weight_kg',
-    'material_rate_per_kg',
-    'cut_length_m',
-    'cutting_rate_per_m',
-    'bend_count',
-    'bending_rate_per_stroke',
-    'labour_hours',
-    'labour_rate_per_hour',
-    'machine_hours',
-    'machine_rate_per_hour',
-    'gas_rate_per_min',
-    'cutting_time_mins',
+    'quantity',
+    'rm_weight_kg',
+    'rm_rate_per_kg',
+    'material_cost',
+    'heat_treatment_cost',
+    'roughing_hours',
+    'roughing_rate',
+    'roughing_cost',
+    'cnc_hours',
+    'cnc_rate',
+    'cnc_cost',
+    'vmc_hours',
+    'vmc_rate',
+    'vmc_cost',
+    'coating_cost',
+    'marking_cost',
+    'overhead_cost',
     'profit_margin_pct',
   ];
 
   for (const field of numericFields) {
-    if (data[field] !== undefined && data[field] !== null && Number.isNaN(Number(data[field]))) {
+    if (data[field] !== undefined && data[field] !== null && data[field] !== '' && Number.isNaN(Number(data[field]))) {
       errors.push(`${field} must be a valid number`);
     }
   }

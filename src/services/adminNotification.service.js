@@ -12,33 +12,16 @@ const ALERT_TYPES = [
   'JOB_ACTIVATED',
 ];
 
-function formatThicknessLabel(stock) {
-  const value = Number(stock?.thickness != null ? stock.thickness : stock?.thickness_mm);
-  if (!Number.isFinite(value) || value <= 0) return '';
-  const trimmed = parseFloat(value.toFixed(2)).toString();
-  const unit = String(stock?.thickness_unit || 'mm').toLowerCase();
-  return unit === 'mm' ? `${trimmed}mm` : `${trimmed} ${unit}`;
-}
-
 async function createNotification({ title, message, type, link_type = null, link_id = null }) {
-  if (!ALERT_TYPES.includes(type)) {
-    return null;
-  }
+  if (!ALERT_TYPES.includes(type)) return null;
 
   try {
     if (link_type && link_id) {
       const existing = await AdminNotification.findOne({
-        where: {
-          type,
-          link_type,
-          link_id,
-          is_read: false,
-        },
+        where: { type, link_type, link_id, is_read: false },
         order: [['created_at', 'DESC']],
       });
-      if (existing) {
-        return existing;
-      }
+      if (existing) return existing;
     }
 
     return await AdminNotification.create({
@@ -55,51 +38,38 @@ async function createNotification({ title, message, type, link_type = null, link
   }
 }
 
-async function notifyDispatchReady(job) {
-  const jobNumber = job?.job_number;
-  if (!jobNumber) return null;
+async function notifyDispatchReady(routeCard) {
+  const code = routeCard?.route_card_no;
+  if (!code) return null;
   return createNotification({
-    title: 'Dispatch Job',
-    message: `${jobNumber} is ready for dispatch`,
+    title: 'Ready for Dispatch',
+    message: `Route Card ${code} is invoiced and ready for dispatch`,
     type: 'DISPATCH_JOB',
-    link_type: 'job_card',
-    link_id: job.id,
+    link_type: 'route_card',
+    link_id: routeCard.id,
   });
 }
 
-async function notifyJobBlocked(job) {
-  const jobNumber = job?.job_number;
-  if (!jobNumber) return null;
+async function notifyJobDispatched(routeCard) {
+  const code = routeCard?.route_card_no || `#${routeCard?.id}`;
   return createNotification({
-    title: 'Job Blocked',
-    message: `${jobNumber} is blocked`,
-    type: 'JOB_BLOCKED',
-    link_type: 'job_card',
-    link_id: job.id,
+    title: 'Order Dispatched',
+    message: `Route Card ${code} has been dispatched and completed`,
+    type: 'JOB_DISPATCHED',
+    link_type: 'route_card',
+    link_id: routeCard?.id || null,
   });
 }
 
-async function notifyQcFailed(job, stage) {
-  const jobNumber = job?.job_number;
-  if (!jobNumber) return null;
+async function notifyQcFailed(routeCard, stage) {
+  const code = routeCard?.route_card_no;
+  if (!code) return null;
   return createNotification({
-    title: 'Job QC Failed',
-    message: `${jobNumber} failed ${stage} QC`,
+    title: 'QC Gate Alert',
+    message: `Route Card ${code} failed/reworked at ${stage}`,
     type: 'QC_FAILED',
-    link_type: 'job_card',
-    link_id: job.id,
-  });
-}
-
-async function notifyJobActivated(job) {
-  const jobNumber = job?.job_number;
-  if (!jobNumber) return null;
-  return createNotification({
-    title: 'Job Activated',
-    message: `${jobNumber} is activated`,
-    type: 'JOB_ACTIVATED',
-    link_type: 'job_card',
-    link_id: job.id,
+    link_type: 'route_card',
+    link_id: routeCard.id,
   });
 }
 
@@ -108,7 +78,7 @@ async function notifyCustomerBlocked(customer) {
   if (!name) return null;
   return createNotification({
     title: 'Customer Blocked',
-    message: `${name} is blocked`,
+    message: `${name} is blocked due to overdue invoice`,
     type: 'CUSTOMER_BLOCKED',
     link_type: 'customer',
     link_id: customer.id,
@@ -120,37 +90,25 @@ async function notifyCustomerActivated(customer) {
   if (!name) return null;
   return createNotification({
     title: 'Customer Activated',
-    message: `${name} is activated`,
+    message: `${name} has been unblocked`,
     type: 'CUSTOMER_ACTIVATED',
     link_type: 'customer',
     link_id: customer.id,
   });
 }
 
-function isLowStock(quantity, minStock) {
-  const qty = Number(quantity) || 0;
-  const min = Number(minStock) || 0;
-  return qty <= min;
-}
-
 async function notifyLowStockIfNeeded(stock, previousQuantity, previousMinStock) {
   try {
-    const qty = Number(stock?.quantity_on_hand) || 0;
+    const qty = Number(stock?.quantity_available) || 0;
     const min = Number(stock?.min_stock_level) || 0;
-    const wasLow = isLowStock(previousQuantity, previousMinStock);
-    if (!isLowStock(qty, min) || wasLow) {
-      return null;
-    }
-
-    const material = stock.material?.material_name || stock.material_name || 'Material';
-    const thickness = formatThicknessLabel(stock);
-    const label = thickness ? `${material} ${thickness}` : material;
+    const wasLow = Number(previousQuantity || 0) <= Number(previousMinStock || 0);
+    if (qty > min || wasLow) return null;
 
     return createNotification({
-      title: 'Low Inventory',
-      message: `${label} stock is low`,
+      title: 'Low Raw Material Stock',
+      message: `${stock.material_name} (${stock.grade}, Heat: ${stock.heat_number}) is low (${qty} ${stock.unit})`,
       type: 'LOW_INVENTORY',
-      link_type: 'sheet_stock',
+      link_type: 'rm_stock',
       link_id: stock.id,
     });
   } catch (error) {
@@ -161,9 +119,7 @@ async function notifyLowStockIfNeeded(stock, previousQuantity, previousMinStock)
 
 async function getNotifications({ limit = 50, offset = 0, unreadOnly = false } = {}) {
   const where = {};
-  if (unreadOnly) {
-    where.is_read = false;
-  }
+  if (unreadOnly) where.is_read = false;
 
   const { count, rows } = await AdminNotification.findAndCountAll({
     where,
@@ -173,12 +129,7 @@ async function getNotifications({ limit = 50, offset = 0, unreadOnly = false } =
   });
 
   const unreadCount = await AdminNotification.count({ where: { is_read: false } });
-
-  return {
-    notifications: rows,
-    total: count,
-    unreadCount,
-  };
+  return { notifications: rows, total: count, unreadCount };
 }
 
 async function markAsRead(id) {
@@ -190,10 +141,7 @@ async function markAsRead(id) {
 }
 
 async function markAllAsRead() {
-  await AdminNotification.update(
-    { is_read: true },
-    { where: { is_read: false } }
-  );
+  await AdminNotification.update({ is_read: true }, { where: { is_read: false } });
   return { success: true };
 }
 
@@ -201,9 +149,8 @@ module.exports = {
   ALERT_TYPES,
   createNotification,
   notifyDispatchReady,
-  notifyJobBlocked,
+  notifyJobDispatched,
   notifyQcFailed,
-  notifyJobActivated,
   notifyCustomerBlocked,
   notifyCustomerActivated,
   notifyLowStockIfNeeded,

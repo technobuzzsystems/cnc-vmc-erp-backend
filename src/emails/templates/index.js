@@ -23,28 +23,33 @@ function formatDate(value) {
 function renderRows(rows) {
   return rows
     .filter((row) => row && row.value !== undefined && row.value !== null && row.value !== '')
-    .map((row) => `
+    .map(
+      (row) => `
       <tr>
         <td style="padding:10px 12px;border-bottom:1px solid #e6edf5;color:#5a6b7d;font-size:13px;width:40%;">${escapeHtml(row.label)}</td>
         <td style="padding:10px 12px;border-bottom:1px solid #e6edf5;color:#0f2b46;font-size:13px;font-weight:600;">${escapeHtml(row.value)}</td>
       </tr>
-    `)
+    `
+    )
     .join('');
 }
 
-function wrapEmailLayout({ title, preheader, bodyHtml, branding }) {
-  const companyName = 'Laser ERP';
-  const logoSrc = branding.logoCid ? 'cid:company-logo' : (branding.logoUrl || '');
+function wrapEmailLayout({ title, preheader, bodyHtml, branding = {} }) {
+  const companyName = process.env.COMPANY_NAME || 'CNC & VMC ERP';
+  const logoSrc = branding.logoCid ? 'cid:company-logo' : branding.logoUrl || '';
   const logoBlock = logoSrc
-    ? `<img src="${logoSrc}" alt="${companyName}" width="160" style="display:block;max-width:160px;height:auto;border:0;" />`
-    : `<div style="font-size:22px;font-weight:700;color:#ffffff;letter-spacing:0.3px;">${companyName}</div>`;
+    ? `<img src="${logoSrc}" alt="${escapeHtml(companyName)}" width="160" style="display:block;max-width:160px;height:auto;border:0;" />`
+    : `<div style="font-size:22px;font-weight:700;color:#ffffff;letter-spacing:0.3px;">${escapeHtml(companyName)}</div>`;
 
   const contactLines = [
     branding.contactAddress,
     branding.contactPhone ? `Phone: ${branding.contactPhone}` : null,
     branding.contactEmail ? `Email: ${branding.contactEmail}` : null,
     branding.contactWebsite ? `Web: ${branding.contactWebsite}` : null,
-  ].filter(Boolean).map(escapeHtml).join('<br/>');
+  ]
+    .filter(Boolean)
+    .map(escapeHtml)
+    .join('<br/>');
 
   const signature = branding.companySignature
     ? `<p style="margin:24px 0 0;color:#334155;font-size:13px;line-height:1.6;white-space:pre-line;">${escapeHtml(branding.companySignature)}</p>`
@@ -66,7 +71,7 @@ function wrapEmailLayout({ title, preheader, bodyHtml, branding }) {
           <tr>
             <td style="background:linear-gradient(135deg,#0f2b46 0%,#1f4e79 100%);padding:22px 28px;">
               ${logoBlock}
-              <div style="margin-top:10px;color:#c9d9ea;font-size:12px;letter-spacing:0.4px;text-transform:uppercase;">Precision Laser &amp; Bending</div>
+              <div style="margin-top:10px;color:#c9d9ea;font-size:12px;letter-spacing:0.4px;text-transform:uppercase;">Precision CNC &amp; VMC Manufacturing</div>
             </td>
           </tr>
           <tr>
@@ -77,8 +82,8 @@ function wrapEmailLayout({ title, preheader, bodyHtml, branding }) {
           </tr>
           <tr>
             <td style="background:#f7fafc;border-top:1px solid #e6edf5;padding:18px 28px;color:#64748b;font-size:12px;line-height:1.6;">
-              <strong style="color:#0f2b46;">${companyName}</strong><br/>
-              ${contactLines || 'demo@lasererp.com'}
+              <strong style="color:#0f2b46;">${escapeHtml(companyName)}</strong><br/>
+              ${contactLines || 'sales@cncvmcerp.com'}
             </td>
           </tr>
         </table>
@@ -89,115 +94,106 @@ function wrapEmailLayout({ title, preheader, bodyHtml, branding }) {
 </html>`;
 }
 
-function renderDispatchEmail(data, branding) {
+function renderDispatchEmail(data, branding = {}) {
   const customerName = data.customerName || 'Valued Customer';
   const rows = [
     { label: 'Customer Name', value: customerName },
-    { label: 'Job Card Number', value: data.jobNumber },
-    { label: 'Invoice Number', value: data.invoiceNumber },
+    { label: 'Route Card Number', value: data.routeCardNo },
+    { label: 'Part Name / Number', value: data.partDetails },
+    { label: 'Customer PO Number', value: data.customerPoNo },
+    { label: 'RM Heat Number', value: data.heatNumber },
+    { label: 'Delivery Challan / Gate Pass', value: data.challanNo },
+    { label: 'GST Invoice Number', value: data.invoiceNumber },
     { label: 'Dispatch Date', value: formatDate(data.dispatchDate) },
-    { label: 'Material Details', value: data.materialDetails },
-    { label: 'Quantity', value: data.quantity },
-    { label: 'Vehicle Number', value: data.vehicleNumber },
+    { label: 'Quantity Dispatched', value: data.quantity },
+    { label: 'Vehicle / Transporter', value: data.vehicleDetails },
   ];
 
   const bodyHtml = `
     <h1 style="margin:0 0 8px;font-size:22px;color:#0f2b46;">Your Order Has Been Dispatched</h1>
     <p style="margin:0 0 18px;color:#475569;font-size:14px;line-height:1.6;">
-      Dear ${escapeHtml(customerName)}, your order has been dispatched successfully. Please find the details below.
+      Dear ${escapeHtml(customerName)}, your CNC/VMC precision order has passed Final Inspection &amp; Marking and has been dispatched.
     </p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e6edf5;border-radius:8px;overflow:hidden;">
       ${renderRows(rows)}
     </table>
-    <p style="margin:20px 0 0;color:#334155;font-size:14px;line-height:1.6;">
-      Thank you for your business. If you have any questions regarding this delivery, please contact us.
-    </p>
   `;
 
   return wrapEmailLayout({
-    title: 'Dispatch Confirmation | Laser ERP',
-    preheader: `Job ${data.jobNumber || ''} has been dispatched`,
+    title: 'Dispatch Confirmation | CNC & VMC ERP',
+    preheader: `Route Card ${data.routeCardNo || ''} has been dispatched`,
     bodyHtml,
     branding,
   });
 }
 
-function renderPaymentReminderEmail(data, branding) {
+function renderProductionCompleteEmail(data, branding = {}) {
+  const customerName = data.customerName || 'Valued Customer';
+  const rows = [
+    { label: 'Customer Name', value: customerName },
+    { label: 'Route Card Number', value: data.routeCardNo },
+    { label: 'Part Name', value: data.partDetails },
+    { label: 'Final Inspection Certificate', value: data.certificateNo },
+    { label: 'Accepted Quantity', value: data.quantity },
+  ];
+
+  const bodyHtml = `
+    <h1 style="margin:0 0 8px;font-size:22px;color:#0f2b46;">Final Inspection Passed — Ready for Marking &amp; Dispatch</h1>
+    <p style="margin:0 0 18px;color:#475569;font-size:14px;line-height:1.6;">
+      Dear ${escapeHtml(customerName)}, your order has passed all machining and Final QC checks.
+    </p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e6edf5;border-radius:8px;overflow:hidden;">
+      ${renderRows(rows)}
+    </table>
+  `;
+
+  return wrapEmailLayout({
+    title: 'Final QC Passed | CNC & VMC ERP',
+    preheader: `Route Card ${data.routeCardNo || ''} passed Final Inspection`,
+    bodyHtml,
+    branding,
+  });
+}
+
+function renderPaymentReminderEmail(data, branding = {}) {
   const customerName = data.customerName || 'Valued Customer';
   const rows = [
     { label: 'Customer Name', value: customerName },
     { label: 'Invoice Number', value: data.invoiceNumber },
     { label: 'Invoice Date', value: formatDate(data.invoiceDate) },
-    { label: 'Dispatch Date', value: formatDate(data.dispatchDate) },
-    { label: 'Outstanding Amount', value: formatCurrency(data.outstandingAmount) },
-    { label: 'Due Date', value: formatDate(data.dueDate) },
+    { label: 'Total Amount', value: formatCurrency(data.totalAmount) },
+    { label: 'Paid Amount', value: formatCurrency(data.paidAmount) },
+    { label: 'Balance Due', value: formatCurrency(data.balanceDue) },
+    { label: 'Days Overdue', value: data.daysPending ? `${data.daysPending} days` : '—' },
   ];
 
-  const bankBlock = branding.bankDetails
-    ? `<div style="margin-top:18px;padding:14px 16px;background:#f8fafc;border:1px solid #e6edf5;border-radius:8px;">
-        <div style="font-size:12px;font-weight:700;color:#0f2b46;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.4px;">Bank Details</div>
-        <div style="font-size:13px;color:#334155;line-height:1.6;white-space:pre-line;">${escapeHtml(branding.bankDetails)}</div>
-      </div>`
+  const bankHtml = branding.bankDetails
+    ? `<div style="margin-top:16px;padding:12px 14px;background:#f8fafc;border:1px solid #e6edf5;border-radius:8px;font-size:12.5px;color:#334155;white-space:pre-line;"><strong>Bank Details:</strong>\n${escapeHtml(branding.bankDetails)}</div>`
     : '';
 
   const bodyHtml = `
     <h1 style="margin:0 0 8px;font-size:22px;color:#0f2b46;">Payment Reminder</h1>
     <p style="margin:0 0 18px;color:#475569;font-size:14px;line-height:1.6;">
-      Dear ${escapeHtml(customerName)}, this is a friendly reminder that payment for the following invoice is still outstanding.
+      Dear ${escapeHtml(customerName)}, this is a gentle reminder regarding your pending invoice below.
     </p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e6edf5;border-radius:8px;overflow:hidden;">
       ${renderRows(rows)}
     </table>
-    <p style="margin:18px 0 0;color:#334155;font-size:14px;line-height:1.6;">
-      <strong>Payment Instructions:</strong> Kindly arrange payment of the outstanding amount at the earliest.
-      Once paid, please share the payment reference so we can update your account.
-    </p>
-    ${bankBlock}
+    ${bankHtml}
   `;
 
   return wrapEmailLayout({
-    title: `Payment Reminder | ${data.invoiceNumber || 'Invoice'}`,
-    preheader: `Outstanding amount ${formatCurrency(data.outstandingAmount)} for ${data.invoiceNumber || 'invoice'}`,
+    title: `Payment Reminder | ${data.invoiceNumber || ''}`,
+    preheader: `Balance due ${formatCurrency(data.balanceDue)} for invoice ${data.invoiceNumber || ''}`,
     bodyHtml,
     branding,
   });
 }
 
 function applyTemplatePlaceholders(template, values = {}) {
-  if (!template) return null;
-  return String(template).replace(/\{\{(\w+)\}\}/g, (_, key) => {
+  return String(template || '').replace(/\{\{(\w+)\}\}/g, (_, key) => {
     const value = values[key];
     return value === undefined || value === null ? '' : String(value);
-  });
-}
-
-function renderProductionCompleteEmail(data, branding) {
-  const customerName = data.customerName || 'Valued Customer';
-  const rows = [
-    { label: 'Customer Name', value: customerName },
-    { label: 'Job Card Number', value: data.jobNumber },
-    { label: 'Material Details', value: data.materialDetails },
-    { label: 'Quantity', value: data.quantity },
-  ];
-
-  const bodyHtml = `
-    <h1 style="margin:0 0 8px;font-size:22px;color:#0f2b46;">Production Completed</h1>
-    <p style="margin:0 0 18px;color:#475569;font-size:14px;line-height:1.6;">
-      Dear ${escapeHtml(customerName)}, the cutting and bending processes for your job card have been successfully completed. Your order will be dispatched soon.
-    </p>
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e6edf5;border-radius:8px;overflow:hidden;">
-      ${renderRows(rows)}
-    </table>
-    <p style="margin:20px 0 0;color:#334155;font-size:14px;line-height:1.6;">
-      If you have any questions, please contact us.
-    </p>
-  `;
-
-  return wrapEmailLayout({
-    title: 'Production Completed | Laser ERP',
-    preheader: `Job ${data.jobNumber} cutting and bending completed`,
-    bodyHtml,
-    branding,
   });
 }
 
@@ -205,9 +201,10 @@ module.exports = {
   escapeHtml,
   formatCurrency,
   formatDate,
+  renderRows,
   wrapEmailLayout,
   renderDispatchEmail,
+  renderProductionCompleteEmail,
   renderPaymentReminderEmail,
   applyTemplatePlaceholders,
-  renderProductionCompleteEmail,
 };

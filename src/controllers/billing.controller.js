@@ -1,147 +1,142 @@
-const { BadRequestError, ForbiddenError, NotFoundError } = require('../utils/errors');
 const asyncHandler = require('express-async-handler');
+const { BadRequestError, NotFoundError } = require('../utils/errors');
 const { roundMoney } = require('../utils/mathHelpers');
-const { Invoice, Payment, JobCard, JobCardProcess, Customer } = require('../models');
+const { Invoice, Payment, RouteCard, Customer } = require('../models');
 const billingService = require('../services/billing.service');
 const invoiceMergeService = require('../services/invoiceMerge.service');
+const adminNotificationService = require('../services/adminNotification.service');
 const { sequelize } = require('../config/database');
 const { generateSequentialCode } = require('../utils/codeHelpers');
 const { isValidPositiveInteger } = require('../validations/customer.validation');
-const { jobHasPurchaseOrder } = require('../utils/jobCardWorkflow');
 
 exports.createInvoice = asyncHandler(async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const { job_card_id, customer_id, invoice_type, subtotal, tax_rate_pct = 18.00 } = req.body;
+    const {
+      route_card_id,
+      customer_id,
+      invoice_type = 'Tax Invoice',
+      subtotal,
+      tax_rate_pct = 18.0,
+      transporter_name,
+      vehicle_no,
+    } = req.body;
 
-    const jobCardId = job_card_id ? parseInt(job_card_id, 10) : null;
-    if (job_card_id && Number.isNaN(jobCardId)) {
+    const routeCardId = route_card_id ? parseInt(route_card_id, 10) : null;
+    if (route_card_id && Number.isNaN(routeCardId)) {
       await t.rollback();
-      throw new BadRequestError('A valid job_card_id is required');
+      throw new BadRequestError('A valid route_card_id is required');
     }
 
-    const jobCard = jobCardId
-      ? await JobCard.findByPk(jobCardId, {
-        transaction: t,
-        lock: t.LOCK.UPDATE,
-      })
+    const routeCard = routeCardId
+      ? await RouteCard.findByPk(routeCardId, {
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        })
       : null;
-    if (jobCard) {
-      await jobCard.reload({
-        include: [
-          { model: JobCardProcess, as: 'processes', attributes: ['particular', 'required_qty', 'actual_qty'] },
-          { model: Customer, as: 'customer', attributes: ['id', 'gst_number'] },
-        ],
-        transaction: t,
-      });
-    }
-    if (job_card_id && !jobCard) {
+
+    if (route_card_id && !routeCard) {
       await t.rollback();
-      throw new NotFoundError('Job Card not found');
+      throw new NotFoundError('Route Card not found');
     }
 
-    const customerId = parseInt(customer_id, 10);
-    if (!isValidPositiveInteger(customerId)) {
+    const resolvedCustomerId = parseInt(customer_id || routeCard?.customer_id, 10);
+    if (!isValidPositiveInteger(resolvedCustomerId)) {
       await t.rollback();
       throw new BadRequestError('A valid customer_id is required');
     }
 
-    if (jobCard && ['Tax Invoice', 'Proforma Invoice'].includes(invoice_type)) {
-      const readyForInvoice = jobCard.status === 'Invoicing'
-        || (jobHasPurchaseOrder(jobCard) && jobCard.status === 'Charges');
-      if (!readyForInvoice) {
+    if (routeCard && ['Tax Invoice', 'Proforma Invoice'].includes(invoice_type)) {
+      if (!['DISPATCH_BILLING', 'COMPLETED'].includes(routeCard.current_stage)) {
         await t.rollback();
-        throw new BadRequestError('Job must be in Invoicing stage before generating an invoice');
+        throw new BadRequestError(
+          `Stage-Gate Lock: Route Card ${routeCard.route_card_no} must pass Final Inspection & Marking before Tax Invoice generation (current stage: ${routeCard.current_stage}).`
+        );
       }
-      if (jobCard.tax_invoice_id || jobCard.billing_status === 'FULLY_INVOICED') {
+      if (routeCard.invoice_id) {
         await t.rollback();
-        throw new BadRequestError('An invoice has already been created for this job card');
+        throw new BadRequestError(`Invoice ${routeCard.invoice_no} has already been created for this Route Card`);
       }
     }
 
+    const customer = routeCard?.customer || (await Customer.findByPk(resolvedCustomerId, { transaction: t }));
     const invoiceDate = invoiceMergeService.toDateOnly(req.body.invoice_date) || invoiceMergeService.todayDateOnly();
     const dueDate = invoiceMergeService.toDateOnly(req.body.due_date) || invoiceMergeService.addDays(invoiceDate, 30);
 
-    const qty = req.body.quantity != null && req.body.quantity !== ''
-      ? parseInt(req.body.quantity, 10)
-      : (req.body.charge_qty != null && req.body.charge_qty !== '' ? parseInt(req.body.charge_qty, 10) : NaN);
-    const unitPrice = req.body.unit_price != null && req.body.unit_price !== ''
-      ? Number(req.body.unit_price)
-      : NaN;
-    const hasManualLine = Number.isInteger(qty) && qty > 0 && Number.isFinite(unitPrice) && unitPrice > 0;
-
-    if (jobCard && jobHasPurchaseOrder(jobCard) && ['Tax Invoice', 'Proforma Invoice'].includes(invoice_type) && !hasManualLine) {
+    let parsedSubtotal;
+    if (req.body.quantity && req.body.unit_price) {
+      parsedSubtotal = roundMoney(Number(req.body.quantity) * Number(req.body.unit_price));
+    } else if (subtotal != null && Number(subtotal) > 0) {
+      parsedSubtotal = roundMoney(subtotal);
+    } else if (routeCard) {
+      parsedSubtotal = invoiceMergeService.computeRouteCardBillableAmount(routeCard).subtotal;
+    } else {
       await t.rollback();
-      throw new BadRequestError('Enter quantity and unit price to create an invoice for a job with a PO');
+      throw new BadRequestError('A valid subtotal (or quantity & unit_price) is required');
     }
 
-    let parsedSubtotal = hasManualLine
-      ? invoiceMergeService.roundMoney(qty * unitPrice)
-      : invoiceMergeService.roundMoney(subtotal);
+    const taxSplit = invoiceMergeService.calculateTaxSplit(parsedSubtotal, tax_rate_pct, customer?.gst_number);
+    const total_amount = roundMoney(parsedSubtotal + taxSplit.tax_amount);
 
-    if (jobCard && hasManualLine) {
-      await jobCard.update({
-        charge_qty: qty,
-        unit_price: unitPrice,
-        charges_amount: parsedSubtotal,
-      }, { transaction: t });
-    }
-    const taxSplit = invoiceMergeService.calculateTaxSplit(
-      parsedSubtotal,
-      tax_rate_pct,
-      jobCard?.customer?.gst_number
+    const invoice = await Invoice.create(
+      {
+        route_card_id: routeCardId,
+        customer_id: resolvedCustomerId,
+        invoice_number: await generateSequentialCode(Invoice, 'invoice_number', 'INV', t),
+        invoice_type,
+        packing_list_no:
+          req.body.packing_list_no ||
+          routeCard?.packing_list_no ||
+          (await generateSequentialCode(Invoice, 'packing_list_no', 'PKL', t)),
+        challan_no:
+          req.body.challan_no ||
+          routeCard?.challan_no ||
+          (await generateSequentialCode(Invoice, 'challan_no', 'DC', t)),
+        gate_pass_no:
+          req.body.gate_pass_no ||
+          routeCard?.gate_pass_no ||
+          (await generateSequentialCode(Invoice, 'gate_pass_no', 'GP', t)),
+        transporter_name: transporter_name || routeCard?.transporter_name || null,
+        vehicle_no: vehicle_no || routeCard?.vehicle_no || null,
+        invoice_date: invoiceDate,
+        due_date: dueDate,
+        subtotal: parsedSubtotal,
+        discount: 0,
+        taxable_amount: parsedSubtotal,
+        tax_rate_pct: taxSplit.tax_rate_pct,
+        tax_amount: taxSplit.tax_amount,
+        cgst: taxSplit.cgst,
+        sgst: taxSplit.sgst,
+        igst: taxSplit.igst,
+        other_charges: 0,
+        round_off: 0,
+        total_amount,
+        created_by: req.user?.id || null,
+        status: 'Unpaid',
+      },
+      { transaction: t }
     );
-    const total_amount = invoiceMergeService.roundMoney(parsedSubtotal + taxSplit.tax_amount);
-
-    const invoice = await Invoice.create({
-      job_card_id: jobCardId,
-      customer_id: customerId,
-      invoice_number: await generateSequentialCode(Invoice, 'invoice_number', 'INV', t),
-      invoice_type,
-      invoice_date: invoiceDate,
-      due_date: dueDate,
-      subtotal: parsedSubtotal,
-      discount: 0,
-      taxable_amount: parsedSubtotal,
-      tax_rate_pct: taxSplit.tax_rate_pct,
-      tax_amount: taxSplit.tax_amount,
-      cgst: taxSplit.cgst,
-      sgst: taxSplit.sgst,
-      igst: taxSplit.igst,
-      other_charges: 0,
-      round_off: 0,
-      total_amount,
-      created_by: req.user?.id || null,
-      status: 'Unpaid'
-    }, { transaction: t });
 
     let advanceApplication = null;
+    if (routeCard) {
+      await invoiceMergeService.attachSingleRouteCardInvoiceDocuments({ invoice, routeCard, transaction: t });
+    }
     if (['Tax Invoice', 'Proforma Invoice'].includes(invoice_type)) {
-      await invoiceMergeService.attachSingleJobInvoiceDocuments({
-        invoice,
-        jobCard,
+      advanceApplication = await billingService.applyCustomerAdvancesToInvoice(resolvedCustomerId, invoice.id, {
         transaction: t,
       });
-      advanceApplication = await billingService.applyCustomerAdvancesToInvoice(
-        customerId,
-        invoice.id,
-        { transaction: t }
-      );
     }
 
-    await billingService.recalculateCustomerOutstanding(customerId, { transaction: t });
-
+    await billingService.recalculateCustomerOutstanding(resolvedCustomerId, { transaction: t });
     await t.commit();
-    if (invoice_type === 'Tax Invoice' && jobCard) {
-      const adminNotificationService = require('../services/adminNotification.service');
-      await adminNotificationService.notifyDispatchReady(jobCard);
+
+    if (invoice_type === 'Tax Invoice' && routeCard) {
+      adminNotificationService.notifyDispatchReady(routeCard).catch(() => {});
     }
-    await invoice.reload();
-    const plain = invoice.get({ plain: true });
+
+    const detailed = await billingService.getInvoiceById(invoice.id);
     res.status(201).json({
-      ...plain,
-      paid_amount: advanceApplication?.paid_amount ?? 0,
-      balance_due: advanceApplication?.remainingDue ?? roundMoney(total_amount),
+      ...detailed,
       advance_applied: advanceApplication?.applied ?? 0,
       credit_balance: advanceApplication?.creditLeft ?? 0,
     });
@@ -151,13 +146,10 @@ exports.createInvoice = asyncHandler(async (req, res) => {
   }
 });
 
-
-
 exports.createPayment = asyncHandler(async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const { invoice_id, customer_id, amount, payment_mode, reference_no } = req.body;
-
+    const { invoice_id, customer_id, amount, payment_mode = 'Bank Transfer', reference_no } = req.body;
     const invoiceId = invoice_id ? parseInt(invoice_id, 10) : null;
     const customerId = parseInt(customer_id, 10);
 
@@ -170,19 +162,20 @@ exports.createPayment = asyncHandler(async (req, res) => {
       throw new BadRequestError('A valid customer_id is required');
     }
 
-    const payment = await Payment.create({
-      payment_code: await generateSequentialCode(Payment, 'payment_code', 'PAY'),
-      invoice_id: invoiceId,
-      customer_id: customerId,
-      amount,
-      payment_mode,
-      reference_no,
-      payment_date: req.body.payment_date || new Date().toISOString().slice(0, 10),
-    }, { transaction: t });
+    const payment = await Payment.create(
+      {
+        payment_code: await generateSequentialCode(Payment, 'payment_code', 'PAY', t),
+        invoice_id: invoiceId,
+        customer_id: customerId,
+        amount,
+        payment_mode,
+        reference_no,
+        payment_date: req.body.payment_date || new Date().toISOString().slice(0, 10),
+      },
+      { transaction: t }
+    );
 
-    // Outstanding = sum(invoices) − sum(payments)
     await billingService.recalculateCustomerOutstanding(customerId, { transaction: t });
-
     if (invoiceId) {
       await billingService.updateInvoicePaymentStatus(invoiceId, { transaction: t });
     }
@@ -196,30 +189,28 @@ exports.createPayment = asyncHandler(async (req, res) => {
 });
 
 exports.getProfitAnalysis = asyncHandler(async (req, res) => {
-    const result = await billingService.getProfitAnalysis(req.query);
-    res.json(result);
-  });
+  const result = await billingService.getProfitAnalysis(req.query);
+  res.json(result);
+});
 
 exports.listInvoices = asyncHandler(async (req, res) => {
-    const result = await billingService.listInvoices(req.query);
-    res.json(result);
-  });
+  const result = await billingService.listInvoices(req.query);
+  res.json(result);
+});
 
 exports.getInvoice = asyncHandler(async (req, res) => {
-    const invoice = await billingService.getInvoiceById(req.params.id);
-    if (!invoice) {
-      throw new NotFoundError('Invoice not found');
-    }
-    res.json(invoice);
-  });
+  const invoice = await billingService.getInvoiceById(req.params.id);
+  if (!invoice) throw new NotFoundError('Invoice not found');
+  res.json(invoice);
+});
 
 exports.previewMergedInvoice = asyncHandler(async (req, res) => {
-    const preview = await invoiceMergeService.previewMergedInvoice(req.body);
-    res.json(preview);
-  });
+  const preview = await invoiceMergeService.previewMergedInvoice(req.body);
+  res.json(preview);
+});
 
-exports.mergeJobCards = asyncHandler(async (req, res) => {
-    const created = await invoiceMergeService.mergeJobCards(req.body, req.user);
-    const invoice = await billingService.getInvoiceById(created.id);
-    res.status(201).json(invoice);
-  });
+exports.mergeRouteCards = asyncHandler(async (req, res) => {
+  const created = await invoiceMergeService.mergeRouteCards(req.body, req.user);
+  const invoice = await billingService.getInvoiceById(created.id);
+  res.status(201).json(invoice);
+});

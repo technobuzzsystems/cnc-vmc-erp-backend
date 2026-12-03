@@ -1,0 +1,77 @@
+const express = require('express');
+const multer = require('multer');
+const router = express.Router();
+const { authenticateToken, authorize } = require('../middleware/auth');
+const controller = require('../controllers/routeCard.controller');
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+router.use(authenticateToken);
+
+// Metadata, Summary & Scrap Register
+router.get('/workflow-meta', controller.getWorkflowMeta);
+router.get('/summary', authorize('route_cards.view', 'reports.view'), controller.getSummary);
+router.get('/scrap-logs', authorize('scrap_logs.view', 'route_cards.view'), controller.listScrapLogs);
+
+// Route Card CRUD & Views
+router.get('/', authorize('route_cards.view'), controller.listRouteCards);
+router.post('/', authorize('route_cards.create'), controller.createRouteCard);
+router.get('/:id', authorize('route_cards.view'), controller.getRouteCardById);
+router.get('/:id/traceability', authorize('route_cards.view', 'reports.view'), controller.getTraceability);
+router.get('/:id/cost-comparison', authorize('route_cards.view', 'reports.view'), controller.getCostComparison);
+
+// Attachments (PO, AutoCAD/STEP drawings, MTC, Heat Treat Certs, QC reports)
+router.post('/:id/attachments', authorize('route_cards.edit', 'route_cards.create'), upload.single('file'), controller.uploadAttachment);
+router.delete('/:id/attachments/:attachmentId', authorize('route_cards.edit'), controller.deleteAttachment);
+
+// Stage 3: Raw Material Issue & Return
+router.post('/:id/rm-issue', authorize('workflow.rm.manage', 'rm_inventory.manage'), controller.issueRawMaterial);
+router.post('/:id/rm-return', authorize('workflow.rm.manage', 'workflow.rm_qc.manage'), controller.returnRawMaterial);
+
+// Stage 4: Heat Treatment (5 Sub-Processes + Outsourced Challan)
+router.post('/:id/heat-treatment/challan', authorize('workflow.heat_treatment.manage'), controller.createHeatTreatmentChallan);
+router.patch('/:id/heat-treatment/:stepId', authorize('workflow.heat_treatment.manage'), controller.updateHeatTreatmentStep);
+
+// Stages 5, 6, 7: Roughing / CNC / VMC Floor Operation Runs
+router.post(
+  '/:id/operations/start',
+  authorize('workflow.roughing.manage', 'workflow.cnc.manage', 'workflow.vmc.manage'),
+  controller.startOperation
+);
+router.post(
+  '/:id/operations/:opId/complete',
+  authorize('workflow.roughing.manage', 'workflow.cnc.manage', 'workflow.vmc.manage'),
+  controller.completeOperation
+);
+
+// QC Gates (RM_QC, CNC_QC, VMC_QC, FINAL_INSPECTION)
+router.post(
+  '/:id/qc-gate',
+  authorize(
+    'workflow.rm_qc.manage',
+    'workflow.cnc_qc.manage',
+    'workflow.vmc_qc.manage',
+    'workflow.final_inspection.manage'
+  ),
+  controller.recordQcGate
+);
+
+// General Stage Actions (RELEASE_PO, SEND_COATING, COMPLETE_COATING, COMPLETE_MARKING, DISPATCH_AND_COMPLETE, HOLD, RESUME)
+router.post(
+  '/:id/stage-action',
+  authorize(
+    'route_cards.edit',
+    'workflow.roughing.manage',
+    'workflow.cnc.manage',
+    'workflow.vmc.manage',
+    'workflow.coating.manage',
+    'workflow.marking.manage',
+    'workflow.dispatch.manage'
+  ),
+  controller.performStageAction
+);
+
+module.exports = router;

@@ -3,22 +3,20 @@ const { Op } = require('sequelize');
 async function generateInquiryCode(Inquiry, transaction = null) {
   const inquiries = await Inquiry.findAll({
     attributes: ['inquiry_code'],
-    where: {
-      inquiry_code: { [Op.like]: 'INQ-%' },
-    },
+    where: { inquiry_code: { [Op.like]: 'QT-%' } },
     transaction,
     lock: transaction ? transaction.LOCK.UPDATE : undefined,
   });
 
   let maxSequence = 0;
   for (const inquiry of inquiries) {
-    const match = inquiry.inquiry_code?.match(/^INQ-(\d+)$/);
+    const match = inquiry.inquiry_code?.match(/^QT-(\d+)$/);
     if (match) {
       maxSequence = Math.max(maxSequence, parseInt(match[1], 10));
     }
   }
 
-  return `INQ-${String(maxSequence + 1).padStart(6, '0')}`;
+  return `QT-${String(maxSequence + 1).padStart(6, '0')}`;
 }
 
 async function generateDrawingCode(Drawing, transaction = null) {
@@ -50,6 +48,15 @@ const INQUIRY_LIST_ATTRIBUTES = [
   'email',
   'gst_number',
   'address',
+  'part_name',
+  'part_number',
+  'material_grade',
+  'quantity',
+  'revision_no',
+  'valid_until',
+  'customer_po_no',
+  'customer_po_date',
+  'customer_po_file_url',
   'source',
   'status',
   'notes',
@@ -74,6 +81,7 @@ const DRAWING_LIST_ATTRIBUTES = [
   'drawing_code',
   'inquiry_id',
   'filename',
+  'file_path',
   'file_type',
   'version',
   'is_approved',
@@ -86,25 +94,72 @@ const ESTIMATION_LIST_ATTRIBUTES = [
   'estimation_code',
   'inquiry_id',
   'drawing_id',
+  'revision_no',
+  'quantity',
+  'rm_weight_kg',
+  'rm_rate_per_kg',
   'material_cost',
-  'cutting_cost',
-  'bending_cost',
-  'labour_cost',
-  'machine_cost',
-  'gas_cost',
+  'heat_treatment_cost',
+  'roughing_hours',
+  'roughing_rate',
+  'roughing_cost',
+  'cnc_hours',
+  'cnc_rate',
+  'cnc_cost',
+  'vmc_hours',
+  'vmc_rate',
+  'vmc_cost',
+  'coating_cost',
+  'marking_cost',
   'overhead_cost',
   'total_estimated_cost',
   'profit_margin_pct',
   'quoted_price',
-  'createdAt',
+  'unit_price',
+  'remarks',
+  'created_at',
 ];
+
+function formatEstimationResponse(est) {
+  if (!est) return null;
+  const plain = est.get ? est.get({ plain: true }) : est;
+  return {
+    id: plain.id,
+    estimation_code: plain.estimation_code,
+    inquiry_id: plain.inquiry_id,
+    drawing_id: plain.drawing_id,
+    revision_no: plain.revision_no || 1,
+    quantity: parseInt(plain.quantity || 1, 10),
+    rm_weight_kg: parseFloat(plain.rm_weight_kg || 0),
+    rm_rate_per_kg: parseFloat(plain.rm_rate_per_kg || 0),
+    material_cost: parseFloat(plain.material_cost || 0),
+    heat_treatment_cost: parseFloat(plain.heat_treatment_cost || 0),
+    roughing_hours: parseFloat(plain.roughing_hours || 0),
+    roughing_rate: parseFloat(plain.roughing_rate || 0),
+    roughing_cost: parseFloat(plain.roughing_cost || 0),
+    cnc_hours: parseFloat(plain.cnc_hours || 0),
+    cnc_rate: parseFloat(plain.cnc_rate || 0),
+    cnc_cost: parseFloat(plain.cnc_cost || 0),
+    vmc_hours: parseFloat(plain.vmc_hours || 0),
+    vmc_rate: parseFloat(plain.vmc_rate || 0),
+    vmc_cost: parseFloat(plain.vmc_cost || 0),
+    coating_cost: parseFloat(plain.coating_cost || 0),
+    marking_cost: parseFloat(plain.marking_cost || 0),
+    overhead_cost: parseFloat(plain.overhead_cost || 0),
+    total_estimated_cost: parseFloat(plain.total_estimated_cost || 0),
+    profit_margin_pct: parseFloat(plain.profit_margin_pct || 0),
+    quoted_price: parseFloat(plain.quoted_price || 0),
+    unit_price: parseFloat(plain.unit_price || 0),
+    remarks: plain.remarks || null,
+    created_at: plain.created_at || plain.createdAt,
+  };
+}
 
 function formatDrawingResponse(drawing) {
   if (!drawing) return null;
   const plain = drawing.get ? drawing.get({ plain: true }) : drawing;
-  const latestEstimation = Array.isArray(plain.estimations) && plain.estimations.length > 0
-    ? plain.estimations[0]
-    : null;
+  const latestEstimation =
+    Array.isArray(plain.estimations) && plain.estimations.length > 0 ? plain.estimations[0] : null;
 
   return {
     id: plain.id,
@@ -117,23 +172,7 @@ function formatDrawingResponse(drawing) {
     is_approved: plain.is_approved,
     approved_by: plain.approved_by,
     created_at: plain.created_at,
-    latest_estimation: latestEstimation
-      ? {
-          id: latestEstimation.id,
-          estimation_code: latestEstimation.estimation_code,
-          material_cost: parseFloat(latestEstimation.material_cost || 0),
-          cutting_cost: parseFloat(latestEstimation.cutting_cost || 0),
-          bending_cost: parseFloat(latestEstimation.bending_cost || 0),
-          labour_cost: parseFloat(latestEstimation.labour_cost || 0),
-          machine_cost: parseFloat(latestEstimation.machine_cost || 0),
-          gas_cost: parseFloat(latestEstimation.gas_cost || 0),
-          overhead_cost: parseFloat(latestEstimation.overhead_cost || 0),
-          total_estimated_cost: parseFloat(latestEstimation.total_estimated_cost || 0),
-          profit_margin_pct: parseFloat(latestEstimation.profit_margin_pct || 0),
-          quoted_price: parseFloat(latestEstimation.quoted_price || 0),
-          created_at: latestEstimation.created_at || latestEstimation.createdAt,
-        }
-      : null,
+    latest_estimation: formatEstimationResponse(latestEstimation),
   };
 }
 
@@ -145,6 +184,7 @@ function formatInquiryListItem(inquiry) {
   const email = plain.customer?.email || plain.email || null;
   const gstNumber = plain.customer?.gst_number || plain.gst_number || null;
   const address = plain.customer?.address || plain.address || null;
+  const estimations = Array.isArray(plain.estimations) ? plain.estimations.map(formatEstimationResponse) : [];
 
   return {
     id: plain.id,
@@ -156,6 +196,15 @@ function formatInquiryListItem(inquiry) {
     email,
     gst_number: gstNumber,
     address,
+    part_name: plain.part_name || null,
+    part_number: plain.part_number || null,
+    material_grade: plain.material_grade || null,
+    quantity: parseInt(plain.quantity || 1, 10),
+    revision_no: plain.revision_no || 1,
+    valid_until: plain.valid_until || null,
+    customer_po_no: plain.customer_po_no || null,
+    customer_po_date: plain.customer_po_date || null,
+    customer_po_file_url: plain.customer_po_file_url || null,
     source: plain.source,
     status: plain.status,
     notes: plain.notes,
@@ -184,9 +233,9 @@ function formatInquiryListItem(inquiry) {
           gst_number: gstNumber,
           address,
         },
-    drawings: Array.isArray(plain.drawings)
-      ? plain.drawings.map(formatDrawingResponse)
-      : [],
+    drawings: Array.isArray(plain.drawings) ? plain.drawings.map(formatDrawingResponse) : [],
+    estimations,
+    latest_estimation: estimations[0] || null,
   };
 }
 
@@ -197,6 +246,7 @@ module.exports = {
   CUSTOMER_LIST_ATTRIBUTES,
   DRAWING_LIST_ATTRIBUTES,
   ESTIMATION_LIST_ATTRIBUTES,
+  formatEstimationResponse,
   formatDrawingResponse,
   formatInquiryListItem,
 };

@@ -11,15 +11,12 @@ const MATERIAL_READ_PERMISSIONS = [
   'purchase_orders.view',
   'purchase_orders.create',
   'purchase_orders.edit',
-  'sheet_inventory.view',
-  'sheet_inventory.manage',
-  'customer_inventory.view',
-  'customer_inventory.manage',
-  'jobcards.view',
-  'jobcards.create',
-  'jobcards.edit',
-  'production.cutting_qc.view',
-  'production.cutting_qc.manage',
+  'rm_inventory.view',
+  'rm_inventory.manage',
+  'route_cards.view',
+  'route_cards.create',
+  'route_cards.edit',
+  'workflow.rm_qc.manage',
 ];
 
 router.get('/', authorize(...MATERIAL_READ_PERMISSIONS), materialController.getAll);
