@@ -42,8 +42,21 @@ async function checkAvailability({ grade, material_name, required_qty = 0 }) {
     status: { [Op.ne]: 'DEPLETED' },
     quantity_available: { [Op.gt]: 0 },
   };
-  if (grade) where.grade = { [Op.iLike]: `%${String(grade).trim()}%` };
-  if (material_name) where.material_name = { [Op.iLike]: `%${String(material_name).trim()}%` };
+  const g = String(grade || '').trim();
+  const m = String(material_name || '').trim();
+  if (g && m) {
+    where[Op.and] = [
+      { [Op.or]: [{ grade: { [Op.iLike]: `%${g}%` } }, { material_name: { [Op.iLike]: `%${g}%` } }] },
+      { material_name: { [Op.iLike]: `%${m}%` } },
+    ];
+  } else if (g) {
+    where[Op.or] = [
+      { grade: { [Op.iLike]: `%${g}%` } },
+      { material_name: { [Op.iLike]: `%${g}%` } },
+    ];
+  } else if (m) {
+    where.material_name = { [Op.iLike]: `%${m}%` };
+  }
 
   const lots = await RawMaterialStock.findAll({
     where,
@@ -53,12 +66,14 @@ async function checkAvailability({ grade, material_name, required_qty = 0 }) {
 
   const totalAvailable = lots.reduce((sum, l) => sum + Number(l.quantity_available || 0), 0);
   const req = Number(required_qty || 0);
+  const unit = lots[0]?.unit || 'KG';
   return {
-    available: totalAvailable >= req && totalAvailable > 0,
+    available: totalAvailable > 0 && totalAvailable >= req,
     total_available: Number(totalAvailable.toFixed(3)),
+    unit,
     required_qty: req,
     shortfall: Math.max(0, Number((req - totalAvailable).toFixed(3))),
-    recommend_vendor_po: req > totalAvailable,
+    recommend_vendor_po: totalAvailable <= 0 || req > totalAvailable,
     lots,
   };
 }
@@ -93,20 +108,23 @@ async function stockIn(payload, user, { reference_type = 'MANUAL', reference_id 
     });
 
     if (stock) {
-      const newQty = Number(stock.quantity_available || 0) + qty;
-      const newWeight = Number(stock.weight_kg || 0) + Number(payload.weight_kg || 0);
+      const newQty = Number((Number(stock.quantity_available || 0) + qty).toFixed(3));
+      const newWeight = Number((Number(stock.weight_kg || 0) + Number(payload.weight_kg || 0)).toFixed(3));
+      const minLvl = payload.min_stock_level != null ? Number(payload.min_stock_level) : Number(stock.min_stock_level || 0);
       await stock.update(
         {
           quantity_available: newQty,
           weight_kg: newWeight,
+          min_stock_level: minLvl,
           unit_cost: payload.unit_cost != null ? Number(payload.unit_cost) : stock.unit_cost,
           test_cert_no: payload.test_cert_no || stock.test_cert_no,
           test_cert_url: payload.test_cert_url || stock.test_cert_url,
-          status: newQty > 0 ? 'AVAILABLE' : 'DEPLETED',
+          status: newQty <= 0 ? 'DEPLETED' : newQty <= minLvl ? 'LOW_STOCK' : 'AVAILABLE',
         },
         { transaction }
       );
     } else {
+      const minLvl = Number(payload.min_stock_level || 0);
       stock = await RawMaterialStock.create(
         {
           material_id: payload.material_id || null,
@@ -119,14 +137,14 @@ async function stockIn(payload, user, { reference_type = 'MANUAL', reference_id 
           supplier_vendor_id: payload.supplier_vendor_id || null,
           purchase_order_id: payload.purchase_order_id || (reference_type === 'PURCHASE_ORDER' ? reference_id : null),
           quantity_available: qty,
-          min_stock_level: Number(payload.min_stock_level || 0),
+          min_stock_level: minLvl,
           weight_kg: Number(payload.weight_kg || qty),
           unit_cost: Number(payload.unit_cost || 0),
           unit: payload.unit || 'KG',
           location: payload.location || null,
           test_cert_no: payload.test_cert_no || null,
           test_cert_url: payload.test_cert_url || null,
-          status: 'AVAILABLE',
+          status: qty <= 0 ? 'DEPLETED' : qty <= minLvl ? 'LOW_STOCK' : 'AVAILABLE',
           remarks: payload.remarks || null,
           created_by: user?.id || null,
         },
@@ -330,7 +348,10 @@ async function updateStock(id, payload) {
     err.statusCode = 404;
     throw err;
   }
-  await item.update(payload);
+  const nextQty = payload.quantity_available != null ? Number(payload.quantity_available) : Number(item.quantity_available || 0);
+  const nextMin = payload.min_stock_level != null ? Number(payload.min_stock_level) : Number(item.min_stock_level || 0);
+  const nextStatus = nextQty <= 0 ? 'DEPLETED' : nextQty <= nextMin ? 'LOW_STOCK' : 'AVAILABLE';
+  await item.update({ ...payload, status: nextStatus });
   return item;
 }
 

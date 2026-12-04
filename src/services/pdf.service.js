@@ -42,46 +42,61 @@ function buildPdfBuffer(renderFn) {
 
 function drawHeader(doc, title, docNumber, docDate) {
   const brand = getCompanyBranding();
-  doc.rect(40, 35, 515, 62).fill('#1e293b');
-  doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(15).text(brand.name, 52, 46);
-  doc.font('Helvetica').fontSize(8.5).fillColor('#cbd5e1')
-    .text(`${brand.address} | GSTIN: ${brand.gstin}`, 52, 65)
-    .text(`Phone: ${brand.phone} | Email: ${brand.email}`, 52, 77);
+  doc.rect(40, 32, 515, 68).fill('#1e293b');
 
-  doc.fillColor('#38bdf8').font('Helvetica-Bold').fontSize(13)
-    .text(title, 350, 46, { width: 195, align: 'right' });
-  doc.fillColor('#ffffff').font('Helvetica').fontSize(9)
-    .text(`No: ${docNumber || '—'}`, 350, 64, { width: 195, align: 'right' })
-    .text(`Date: ${fmtDate(docDate || new Date())}`, 350, 77, { width: 195, align: 'right' });
+  // Left: Company Branding (strict width 280 so it never collides with right column)
+  doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(13.5)
+    .text(brand.name, 52, 42, { width: 280, lineBreak: false, ellipsis: true });
+  doc.font('Helvetica').fontSize(8).fillColor('#cbd5e1')
+    .text(`${brand.address} | GSTIN: ${brand.gstin}`, 52, 62, { width: 280, ellipsis: true })
+    .text(`Phone: ${brand.phone} | Email: ${brand.email}`, 52, 75, { width: 280, ellipsis: true });
 
-  doc.fillColor('#0f172a').y = 112;
+  // Right: Document Title, Number & Date (stacked cleanly with zero overlap)
+  const titleFontSize = String(title || '').length > 24 ? 10.5 : 12;
+  doc.fillColor('#38bdf8').font('Helvetica-Bold').fontSize(titleFontSize)
+    .text(title, 338, 42, { width: 205, align: 'right', lineBreak: false });
+  doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(9)
+    .text(`No: ${docNumber || '—'}`, 338, 61, { width: 205, align: 'right', lineBreak: false });
+  doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8.5)
+    .text(`Date: ${fmtDate(docDate || new Date())}`, 338, 76, { width: 205, align: 'right', lineBreak: false });
+
+  doc.fillColor('#0f172a').y = 114;
 }
 
 function drawSectionTitle(doc, text) {
-  if (doc.y > 730) doc.addPage();
-  doc.moveDown(0.4);
+  if (doc.y > 725) doc.addPage();
+  doc.moveDown(0.35);
   const y = doc.y;
   doc.rect(40, y, 515, 18).fill('#f1f5f9');
-  doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(9.5).text(text, 48, y + 4);
+  doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(9.5).text(text, 48, y + 4, { width: 500 });
   doc.y = y + 24;
 }
 
 function drawKeyValueGrid(doc, pairs) {
-  doc.fontSize(9);
+  doc.fontSize(8.8);
   const colW = 250;
   for (let i = 0; i < pairs.length; i += 2) {
-    if (doc.y > 745) doc.addPage();
+    const [k1, v1Raw] = pairs[i];
+    const v1 = String(v1Raw ?? '—');
+    const v2 = pairs[i + 1] ? String(pairs[i + 1][1] ?? '—') : '';
+
+    doc.font('Helvetica').fontSize(8.8);
+    const h1 = doc.heightOfString(v1, { width: 145 });
+    const h2 = pairs[i + 1] ? doc.heightOfString(v2, { width: 145 }) : 0;
+    const rowHeight = Math.max(16, Math.ceil(Math.max(h1, h2)) + 5);
+
+    if (doc.y + rowHeight > 760) doc.addPage();
     const y = doc.y;
-    const [k1, v1] = pairs[i];
-    doc.font('Helvetica-Bold').fillColor('#475569').text(`${k1}:`, 45, y, { width: 100 });
-    doc.font('Helvetica').fillColor('#0f172a').text(String(v1 ?? '—'), 145, y, { width: 145 });
+
+    doc.font('Helvetica-Bold').fillColor('#475569').text(`${k1}:`, 45, y, { width: 98 });
+    doc.font('Helvetica').fillColor('#0f172a').text(v1, 145, y, { width: 145 });
 
     if (pairs[i + 1]) {
-      const [k2, v2] = pairs[i + 1];
-      doc.font('Helvetica-Bold').fillColor('#475569').text(`${k2}:`, 45 + colW + 10, y, { width: 105 });
-      doc.font('Helvetica').fillColor('#0f172a').text(String(v2 ?? '—'), 150 + colW + 10, y, { width: 145 });
+      const [k2] = pairs[i + 1];
+      doc.font('Helvetica-Bold').fillColor('#475569').text(`${k2}:`, 45 + colW + 10, y, { width: 103 });
+      doc.font('Helvetica').fillColor('#0f172a').text(v2, 150 + colW + 10, y, { width: 145 });
     }
-    doc.y = y + 16;
+    doc.y = y + rowHeight;
   }
 }
 
@@ -94,27 +109,30 @@ function drawSimpleTable(doc, headers, rows, colWidths) {
   doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8.5);
   let x = startX + 4;
   headers.forEach((h, idx) => {
-    doc.text(h, x, y + 5, { width: colWidths[idx] - 6 });
+    doc.text(h, x, y + 5, { width: colWidths[idx] - 6, lineBreak: false, ellipsis: true });
     x += colWidths[idx];
   });
   y += 20;
 
-  doc.font('Helvetica').fontSize(8.5).fillColor('#0f172a');
+  doc.font('Helvetica').fontSize(8.3).fillColor('#0f172a');
   rows.forEach((row, rIdx) => {
-    if (y > 750) {
+    const heights = row.map((cell, cIdx) => doc.heightOfString(String(cell ?? '—'), { width: colWidths[cIdx] - 6 }));
+    const rowH = Math.max(17, Math.ceil(Math.max(...heights)) + 5);
+
+    if (y + rowH > 760) {
       doc.addPage();
       y = 45;
     }
     if (rIdx % 2 === 1) {
-      doc.rect(startX, y - 2, 515, 17).fill('#f8fafc');
+      doc.rect(startX, y - 2, 515, rowH).fill('#f8fafc');
       doc.fillColor('#0f172a');
     }
     x = startX + 4;
     row.forEach((cell, cIdx) => {
-      doc.text(String(cell ?? '—'), x, y + 2, { width: colWidths[cIdx] - 6, ellipsis: true });
+      doc.text(String(cell ?? '—'), x, y + 2, { width: colWidths[cIdx] - 6 });
       x += colWidths[cIdx];
     });
-    y += 17;
+    y += rowH;
   });
 
   doc.y = y + 6;
@@ -194,121 +212,319 @@ async function generateQuotationPdf(inquiryId) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Stage 2-11: Route Card / Job Card PDF
+// 2. Stage 2-11: Manufacturing Job Card PDF (Production Document Layout)
 // ---------------------------------------------------------------------------
 async function generateRouteCardPdf(routeCardId) {
   const card = await routeCardService.getRouteCardById(routeCardId);
   const plain = card.get({ plain: true });
+  const brand = getCompanyBranding();
 
   const buffer = await buildPdfBuffer((doc) => {
-    drawHeader(doc, 'MANUFACTURING ROUTE CARD', plain.route_card_no, plain.created_at);
+    const NAVY = '#1b365d';
+    const BORDER = '#cbd5e1';
+    const MUTED = '#64748b';
+    const INK = '#0f172a';
+    const ACCENT = '#b45309';
 
-    drawSectionTitle(doc, 'Order & Part Identification');
-    drawKeyValueGrid(doc, [
-      ['Customer', plain.customer?.company_name || plain.customer_name],
-      ['Customer PO No', plain.customer_po_no || '—'],
-      ['Quote Ref', plain.quote_no || '—'],
-      ['Target Due Date', fmtDate(plain.due_date)],
-      ['Part Name', plain.part_name],
-      ['Part Number', plain.part_number || '—'],
-      ['Drawing / Rev', `${plain.drawing_no || '—'} / ${plain.drawing_rev || '—'}`],
-      ['Priority', plain.priority],
-      ['Qty (Ord / Good / Rej)', `${plain.quantity} / ${plain.good_qty} / ${plain.rejected_qty}`],
-      ['Current Stage / Status', `${plain.current_stage} (${plain.status})`],
-    ]);
+    const L = 34; // Left margin
+    const W = 527; // Usable A4 width (595 - 2*34)
+    const R = L + W;
 
-    drawSectionTitle(doc, 'Stage 2 — Raw Material & Incoming QC');
-    drawKeyValueGrid(doc, [
+    // -----------------------------------------------------------------------
+    // 1. TOP BRANDING HEADER (NO LOGO BOX) + RIGHT BORDERED DOCUMENT BOX
+    // -----------------------------------------------------------------------
+    let y = 26;
+
+    // Company Identity aligned cleanly at left margin (no logo)
+    const brandX = L;
+    const companyUpper = brand.name.toUpperCase();
+    const companyFontSize = companyUpper.length > 36 ? 12.5 : 14.5;
+    doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(companyFontSize)
+      .text(companyUpper, brandX, y + 3, { width: 365, lineBreak: false, ellipsis: true });
+    doc.fillColor(ACCENT).font('Helvetica-Bold').fontSize(8.5)
+      .text('PRECISION CNC & VMC MANUFACTURING', brandX, y + 20, { width: 365, lineBreak: false });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7.5)
+      .text(`Factory/Office: ${brand.address}`, brandX, y + 33, { width: 365, ellipsis: true })
+      .text(`E-Mail: ${brand.email}  •  GSTIN: ${brand.gstin}`, brandX, y + 44, { width: 365, ellipsis: true })
+      .text(`Phone: ${brand.phone}  •  State: Maharashtra, Code: 27`, brandX, y + 54, { width: 365, ellipsis: true });
+
+    // Right Bordered Production Document Box
+    const docDate = plain.created_at || plain.createdAt || new Date();
+    const boxW = 148;
+    const boxX = R - boxW;
+    const boxH = 62;
+    doc.rect(boxX, y + 2, boxW, boxH).lineWidth(1).strokeColor(NAVY).stroke();
+    doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7)
+      .text('PRODUCTION DOCUMENT', boxX + 8, y + 8, { width: boxW - 16, align: 'right', lineBreak: false });
+    doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(13.5)
+      .text('JOB CARD', boxX + 8, y + 19, { width: boxW - 16, align: 'right', lineBreak: false });
+    doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(9.5)
+      .text(plain.route_card_no || '—', boxX + 8, y + 36, { width: boxW - 16, align: 'right', lineBreak: false });
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7.5)
+      .text(`Date ${fmtDate(docDate)}`, boxX + 8, y + 49, { width: boxW - 16, align: 'right', lineBreak: false });
+
+    y += 74;
+
+    // -----------------------------------------------------------------------
+    // 2. DARK NAVY WORK ORDER BANNER
+    // -----------------------------------------------------------------------
+    doc.rect(L, y, W, 20).fill(NAVY);
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8.5)
+      .text('CNC & VMC MANUFACTURING WORK ORDER', L + 10, y + 6, { width: 280, lineBreak: false });
+    const poTag = plain.customer_po_no ? `PO: ${plain.customer_po_no}` : 'WITHOUT PO';
+    const rmTag = plain.rm_heat_number ? `HEAT: ${plain.rm_heat_number}` : 'WITH MATERIAL';
+    doc.fillColor('#e2e8f0').font('Helvetica-Bold').fontSize(7.5)
+      .text(`${poTag}   •   ${rmTag}`, L + 290, y + 6.5, { width: W - 300, align: 'right', lineBreak: false });
+    y += 20;
+
+    // -----------------------------------------------------------------------
+    // 3. CUSTOMER & JOB REFERENCE SPLIT BOX
+    // -----------------------------------------------------------------------
+    const custSplitX = L + Math.round(W * 0.62);
+    const custH = 66;
+    doc.rect(L, y, W, custH).lineWidth(0.75).strokeColor(BORDER).stroke();
+    doc.moveTo(custSplitX, y).lineTo(custSplitX, y + custH).strokeColor(BORDER).stroke();
+
+    // Left: Customer Info
+    const customerName = plain.customer?.company_name || plain.customer_name || 'Walk-in / Direct Customer';
+    const contactLine = [plain.customer?.contact_person, plain.customer?.mobile].filter(Boolean).join('  •  ') || '—';
+    const addrLine = plain.customer?.address || '—';
+    doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7)
+      .text('CUSTOMER', L + 10, y + 8, { width: custSplitX - L - 20, lineBreak: false });
+    doc.fillColor(INK).font('Helvetica-Bold').fontSize(11.5)
+      .text(customerName, L + 10, y + 19, { width: custSplitX - L - 20, lineBreak: false, ellipsis: true });
+    doc.fillColor('#334155').font('Helvetica').fontSize(8)
+      .text(contactLine, L + 10, y + 36, { width: custSplitX - L - 20, ellipsis: true })
+      .text(addrLine, L + 10, y + 48, { width: custSplitX - L - 20, ellipsis: true });
+
+    // Right: 3 Ruled Meta Rows (JOB NO., JOB DATE, DISPATCH)
+    const rightW = R - custSplitX;
+    const metaRows = [
+      ['JOB NO.', plain.route_card_no || '—'],
+      ['JOB DATE', fmtDate(docDate)],
+      ['DISPATCH', plain.dispatched_at ? fmtDate(plain.dispatched_at) : (plain.due_date ? `Due ${fmtDate(plain.due_date)}` : '—')],
+    ];
+    metaRows.forEach(([lbl, val], idx) => {
+      const ry = y + idx * 22;
+      if (idx > 0) doc.moveTo(custSplitX, ry).lineTo(R, ry).strokeColor(BORDER).stroke();
+      doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.2)
+        .text(lbl, custSplitX + 10, ry + 7, { width: 68, lineBreak: false });
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.5)
+        .text(String(val), custSplitX + 80, ry + 6.5, { width: rightW - 90, align: 'right', lineBreak: false, ellipsis: true });
+    });
+    y += custH;
+
+    // -----------------------------------------------------------------------
+    // 4. TWO-COLUMN SPECIFICATION GRID (JOB SPECIFICATION | MACHINING & QUALITY)
+    // -----------------------------------------------------------------------
+    const midX = L + Math.round(W / 2);
+    doc.rect(L, y, W, 19).fill(NAVY);
+    doc.moveTo(midX, y).lineTo(midX, y + 19).lineWidth(0.75).strokeColor('#475569').stroke();
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8)
+      .text('JOB SPECIFICATION', L + 10, y + 5.5, { width: midX - L - 16, lineBreak: false })
+      .text('MACHINING & QUALITY', midX + 10, y + 5.5, { width: R - midX - 16, lineBreak: false });
+    y += 19;
+
+    const cncMachineTxt = plain.cncMachine?.name || (plain.operationLogs || []).find((o) => o.stage === 'CNC_QC')?.machine_name || '—';
+    const cncOpTxt = plain.cncOperator?.full_name || (plain.operationLogs || []).find((o) => o.stage === 'CNC_QC')?.operator_name || '—';
+    const vmcMachineTxt = plain.vmcMachine?.name || (plain.operationLogs || []).find((o) => o.stage === 'VMC_QC')?.machine_name || '—';
+    const vmcOpTxt = plain.vmcOperator?.full_name || (plain.operationLogs || []).find((o) => o.stage === 'VMC_QC')?.operator_name || '—';
+
+    const leftSpecs = [
+      ['Part Name', plain.part_name || '—'],
+      ['Part No. / Drawing', `${plain.part_number || '—'}  /  ${plain.drawing_no || '—'}${plain.drawing_rev ? ` (${plain.drawing_rev})` : ''}`],
       ['Material Grade', plain.material_grade || plain.rmStock?.grade || '—'],
-      ['Heat Number', plain.rm_heat_number || '—'],
-      ['Batch Number', plain.rm_batch_number || '—'],
-      ['Mill Test Cert No', plain.rm_test_cert_no || '—'],
-      ['Issued Qty', plain.rm_issued_qty || '—'],
-      ['RM QC Status', plain.rm_qc_status],
-    ]);
+      ['RM Heat / Batch', `${plain.rm_heat_number || '—'}${plain.rm_batch_number ? ` / ${plain.rm_batch_number}` : ''}`],
+      ['RM Issued / QC', `${plain.rm_issued_qty || 0}  •  QC: ${plain.rm_qc_status || 'PENDING'}`],
+      ['Stage / Priority', `${plain.current_stage} (${plain.priority || 'Normal'})`],
+    ];
 
-    drawSectionTitle(doc, 'Stage 3 — Heat Treatment (Optional • In/Out Tracking)');
-    drawKeyValueGrid(doc, [
-      ['Required / Mode', plain.heat_treatment_required ? `YES (${plain.heat_treatment_mode})` : 'NO (SKIPPED)'],
-      ['Vendor / Dept', plain.heatTreatmentVendor?.vendor_name || plain.heat_treatment_department || '—'],
-      ['OUT Qty / Date', `${plain.heat_treatment_out_qty || 0} Nos | ${fmtDate(plain.heat_treatment_sent_at)}`],
-      ['IN Qty / Date', `${plain.heat_treatment_in_qty || 0} Nos | ${fmtDate(plain.heat_treatment_returned_at)}`],
-      ['Challan / Slip No', plain.heat_treatment_challan_no || '—'],
-      ['HT Status / Cert', `${plain.heat_treatment_status} | ${plain.heat_treatment_cert_no || '—'}`],
-    ]);
-    if (plain.heat_treatment_required) {
-      const htRows = (plain.heatTreatments || []).map((s) => [
-        `#${s.step_order} ${s.process_name}`,
-        s.enabled ? s.status : 'SKIPPED',
-        s.temperature_c || '—',
-        s.target_hardness || '—',
-        s.actual_hardness || '—',
-        s.batch_no || plain.heat_treatment_challan_no || '—',
-      ]);
-      drawSimpleTable(
-        doc,
-        ['Sub-Process', 'Status', 'Temp (°C)', 'Target HRC', 'Actual HRC', 'Batch / Challan'],
-        htRows.length ? htRows : [['N/A', 'SKIPPED', '—', '—', '—', '—']],
-        [135, 70, 65, 75, 75, 95]
-      );
+    const rightSpecs = [
+      ['CNC Machine', cncMachineTxt],
+      ['CNC Operator / QC', `${cncOpTxt}  •  QC: ${plain.cnc_qc_status || 'PENDING'}`],
+      ['VMC Machine', vmcMachineTxt],
+      ['VMC Operator / QC', `${vmcOpTxt}  •  QC: ${plain.vmc_qc_status || 'PENDING'}`],
+      ['Final QC / Cert', `${plain.final_qc_status || 'PENDING'}${plain.final_inspection_cert_no ? ` (${plain.final_inspection_cert_no})` : ''}`],
+      ['Dispatch Operator', plain.dispatchOperator?.full_name || 'Unassigned'],
+    ];
+
+    const halfW = midX - L;
+    const lblW = 96;
+    const valW = halfW - lblW - 14;
+
+    for (let i = 0; i < leftSpecs.length; i++) {
+      const [lk, lv] = leftSpecs[i];
+      const [rk, rv] = rightSpecs[i];
+      doc.font('Helvetica-Bold').fontSize(8.2);
+      const hL = doc.heightOfString(String(lv), { width: valW });
+      const hR = doc.heightOfString(String(rv), { width: valW });
+      const rowH = Math.max(21, Math.ceil(Math.max(hL, hR)) + 9);
+
+      // Draw row outer border + column dividers
+      doc.rect(L, y, W, rowH).lineWidth(0.6).strokeColor(BORDER).stroke();
+      doc.moveTo(L + lblW, y).lineTo(L + lblW, y + rowH).strokeColor(BORDER).stroke();
+      doc.moveTo(midX, y).lineTo(midX, y + rowH).strokeColor(BORDER).stroke();
+      doc.moveTo(midX + lblW, y).lineTo(midX + lblW, y + rowH).strokeColor(BORDER).stroke();
+
+      doc.fillColor(MUTED).font('Helvetica').fontSize(8)
+        .text(lk, L + 8, y + 6, { width: lblW - 12 });
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.2)
+        .text(String(lv), L + lblW + 7, y + 6, { width: valW });
+
+      doc.fillColor(MUTED).font('Helvetica').fontSize(8)
+        .text(rk, midX + 8, y + 6, { width: lblW - 12 });
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.2)
+        .text(String(rv), midX + lblW + 7, y + 6, { width: valW });
+
+      y += rowH;
     }
 
-    drawSectionTitle(doc, 'Stage 4 — Rusting (Optional • In/Out Tracking)');
-    drawKeyValueGrid(doc, [
-      ['Required / Type', plain.rusting_required ? `YES (${plain.rusting_type || 'Anti-Rust'})` : 'NO (SKIPPED)'],
-      ['Mode / Party', plain.rusting_required ? `${plain.rusting_mode} — ${plain.rustingVendor?.vendor_name || plain.rusting_department || 'In-House'}` : '—'],
-      ['OUT Qty / Date', plain.rusting_required ? `${plain.rusting_out_qty || 0} Nos | ${fmtDate(plain.rusting_sent_at)}` : '—'],
-      ['IN Qty / Date', plain.rusting_required ? `${plain.rusting_in_qty || 0} Nos | ${fmtDate(plain.rusting_received_at)}` : '—'],
-      ['Challan / Slip No', plain.rusting_challan_no || '—'],
-      ['Rusting Status', plain.rusting_status],
-    ]);
+    // -----------------------------------------------------------------------
+    // 5. PROCESS & QUANTITY SCHEDULE TABLE (Matching "AFTER CUTTING PROCESS")
+    // -----------------------------------------------------------------------
+    doc.rect(L, y, W, 19).fill(NAVY);
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8)
+      .text('PROCESS & QUANTITY SCHEDULE', L + 10, y + 5.5, { width: W - 20, lineBreak: false });
+    y += 19;
 
-    drawSectionTitle(doc, 'Stages 5 & 6 — Machining Operation Logs (CNC / VMC)');
-    const opRows = (plain.operationLogs || []).map((op) => [
-      `${op.stage}${op.is_rework ? ' (RW)' : ''}`,
-      op.machine_name || '—',
-      op.operator_name || '—',
-      `${op.run_time_mins || 0} min`,
-      `${op.input_qty} -> ${op.output_qty}`,
-      op.status,
-    ]);
-    drawSimpleTable(
-      doc,
-      ['Stage', 'Machine', 'Operator', 'Run Time', 'In -> Out Qty', 'Status'],
-      opRows.length ? opRows : [['No machining logs yet', '—', '—', '—', '—', '—']],
-      [95, 110, 100, 70, 75, 65]
-    );
+    const pCols = [195, 92, 92, W - 379]; // Particular, Required/Out, Actual/Good, Remark/Status
+    const pHeaders = ['PARTICULAR', 'REQ / OUT QTY', 'ACTUAL / IN QTY', 'REMARK / STATUS'];
 
-    drawSectionTitle(doc, 'Quality Gates (RM QC / CNC QC / VMC QC / Final Inspection)');
-    const qcRows = (plain.qcLogs || []).map((q) => [
-      q.qc_gate,
-      q.decision,
-      `${q.passed_qty} / ${q.rework_qty} / ${q.rejected_qty}`,
-      q.inspector_name || '—',
-      fmtDate(q.inspected_at),
-    ]);
-    drawSimpleTable(
-      doc,
-      ['QC Gate', 'Decision', 'Pass / RW / Rej', 'Inspector', 'Date'],
-      qcRows.length ? qcRows : [['No QC entries yet', '—', '—', '—', '—']],
-      [115, 75, 105, 125, 95]
-    );
+    // Sub-header row
+    doc.rect(L, y, W, 19).fill('#f8fafc').lineWidth(0.6).strokeColor(BORDER).stroke();
+    let cx = L;
+    pHeaders.forEach((h, idx) => {
+      if (idx > 0) doc.moveTo(cx, y).lineTo(cx, y + 19).strokeColor(BORDER).stroke();
+      doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.2)
+        .text(h, cx + 8, y + 6, { width: pCols[idx] - 16, align: idx === 1 || idx === 2 ? 'center' : 'left', lineBreak: false });
+      cx += pCols[idx];
+    });
+    y += 19;
 
-    drawSectionTitle(doc, 'Stages 7-10 — Coating (Optional • In/Out), Marking & Dispatch');
-    drawKeyValueGrid(doc, [
-      ['Coating Required / Type', plain.coating_required ? `YES — ${plain.coating_type || 'Coating'} (${plain.coating_mode})` : 'NO (SKIPPED)'],
-      ['Coating OUT / IN', plain.coating_required ? `OUT ${plain.coating_out_qty || 0} (${fmtDate(plain.coating_sent_at)}) / IN ${plain.coating_in_qty || plain.coating_completed_qty || 0} (${fmtDate(plain.coating_received_at)})` : '—'],
-      ['Final Inspection Cert', plain.final_inspection_cert_no || '—'],
-      ['Marking Type', `${plain.marking_type || '—'} (${plain.marking_status})`],
-      ['Serial Range', plain.marking_serial_from ? `${plain.marking_serial_from} to ${plain.marking_serial_to}` : '—'],
-      ['Delivery Challan / GP', `${plain.challan_no || '—'} / ${plain.gate_pass_no || '—'}`],
-      ['GST Invoice No', plain.invoice_no || '—'],
-    ]);
+    // Build active Heat Treatment step summary
+    const htSteps = (plain.heatTreatments || []).slice().sort((a, b) => a.step_order - b.step_order);
+    const activeHt = htSteps.find((s) => s.status === 'IN_PROGRESS');
+    const doneHtCount = htSteps.filter((s) => s.status === 'COMPLETED').length;
+    const htRemark = !plain.heat_treatment_required
+      ? 'Skipped'
+      : activeHt
+      ? `In Process: #${activeHt.step_order} ${activeHt.process_name} (${activeHt.qty || plain.good_qty} Pcs)`
+      : `${plain.heat_treatment_status} • ${doneHtCount}/5 Steps • ${plain.heatTreatmentVendor?.vendor_name || plain.heat_treatment_department || plain.heat_treatment_mode}`;
 
-    drawFooter(doc);
+    const rustRemark = !plain.rusting_required
+      ? 'Skipped'
+      : `${plain.rusting_type || 'Rusting'} (${plain.rusting_mode}) • ${plain.rusting_status}`;
+
+    const coatRemark = !plain.coating_required
+      ? 'Skipped'
+      : `${plain.coating_type || 'Coating'} (${plain.coating_mode}) • ${plain.coating_status}${plain.coating_batch_no ? ` • Batch ${plain.coating_batch_no}` : ''}`;
+
+    const markRemark = plain.marking_serial_from
+      ? `${plain.marking_type || 'Marking'} • ${plain.marking_serial_from}..${plain.marking_serial_to}`
+      : `${plain.marking_type || 'Laser Marking'} • ${plain.marking_status || 'PENDING'}`;
+
+    const processRows = [
+      ['Job Qty. (Ordered / Good)', `${plain.quantity || 0}`, `${plain.good_qty || 0}`, `Rework: ${plain.rework_qty || 0}  •  Rejected: ${plain.rejected_qty || 0}`],
+      [`Heat Treatment  [${plain.heat_treatment_required ? 'Y' : 'N'}]`, plain.heat_treatment_required ? `${plain.heat_treatment_out_qty || plain.quantity}` : '0', plain.heat_treatment_required ? `${plain.heat_treatment_in_qty || 0}` : '—', htRemark],
+      [`Rusting Process  [${plain.rusting_required ? 'Y' : 'N'}]`, plain.rusting_required ? `${plain.rusting_out_qty || plain.quantity}` : '0', plain.rusting_required ? `${plain.rusting_in_qty || 0}` : '—', rustRemark],
+      ['CNC Machining + QC', `${plain.quantity || 0}`, `${plain.cnc_output_qty || 0}`, `${plain.cnc_status || 'PENDING'} • ${plain.cnc_run_time_mins || 0}m • QC: ${plain.cnc_qc_status || 'PENDING'}`],
+      ['VMC Machining + QC', `${plain.cnc_output_qty || plain.good_qty || 0}`, `${plain.vmc_output_qty || 0}`, `${plain.vmc_status || 'PENDING'} • ${plain.vmc_run_time_mins || 0}m • QC: ${plain.vmc_qc_status || 'PENDING'}`],
+      [`Surface Coating  [${plain.coating_required ? 'Y' : 'N'}]`, plain.coating_required ? `${plain.coating_out_qty || plain.good_qty}` : '0', plain.coating_required ? `${plain.coating_in_qty || plain.coating_completed_qty || 0}` : '—', coatRemark],
+      ['Part Marking & Traceability', `${plain.good_qty || 0}`, `${plain.marking_completed_qty || 0}`, markRemark],
+    ];
+
+    processRows.forEach((row) => {
+      doc.font('Helvetica').fontSize(8);
+      const remH = doc.heightOfString(String(row[3]), { width: pCols[3] - 14 });
+      const rowH = Math.max(22, Math.ceil(remH) + 10);
+
+      doc.rect(L, y, W, rowH).lineWidth(0.6).strokeColor(BORDER).stroke();
+      cx = L;
+      row.forEach((cell, idx) => {
+        if (idx > 0) doc.moveTo(cx, y).lineTo(cx, y + rowH).strokeColor(BORDER).stroke();
+        doc
+          .fillColor(idx === 3 ? '#334155' : INK)
+          .font(idx === 3 ? 'Helvetica' : 'Helvetica-Bold')
+          .fontSize(idx === 3 ? 7.8 : 8.2)
+          .text(String(cell), cx + 8, y + 6.5, {
+            width: pCols[idx] - 16,
+            align: idx === 1 || idx === 2 ? 'center' : 'left',
+          });
+        cx += pCols[idx];
+      });
+      y += rowH;
+    });
+
+    // -----------------------------------------------------------------------
+    // 6. THREE-COLUMN SIGN-OFF STRIP
+    // -----------------------------------------------------------------------
+    const signH = 56;
+    doc.rect(L, y, W, signH).lineWidth(0.6).strokeColor(BORDER).stroke();
+    const col3 = W / 3;
+    const latestQcInspector = (plain.qcLogs || [])[0]?.inspector_name || '';
+    const signCols = [
+      { name: plain.stageLogs?.[plain.stageLogs.length - 1]?.performed_by_name || 'Production Planner', label: 'JOB CARD PREPARED' },
+      { name: plain.final_signoff_name || latestQcInspector || '', label: 'INSPECTED BY' },
+      { name: 'System Administrator', label: 'APPROVED BY' },
+    ];
+    signCols.forEach((s, idx) => {
+      const sx = L + idx * col3;
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.5)
+        .text(s.name, sx + 10, y + 14, { width: col3 - 20, align: 'center', lineBreak: false, ellipsis: true });
+      doc.moveTo(sx + 18, y + 32).lineTo(sx + col3 - 18, y + 32).lineWidth(0.75).strokeColor('#94a3b8').stroke();
+      doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7.2)
+        .text(s.label, sx + 10, y + 37, { width: col3 - 20, align: 'center', lineBreak: false });
+    });
+    y += signH;
+
+    // -----------------------------------------------------------------------
+    // 7. REFERENCES FOR BILLING (2x2 BORDERED BOX)
+    // -----------------------------------------------------------------------
+    doc.rect(L, y, W, 19).fill(NAVY);
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(8)
+      .text('REFERENCES FOR BILLING', L + 10, y + 5.5, { width: W - 20, lineBreak: false });
+    y += 19;
+
+    const billRows = [
+      [
+        { lbl: 'DELIVERY CHALLAN / GATE PASS', val: plain.challan_no || plain.gate_pass_no ? `${plain.challan_no || '—'}  /  ${plain.gate_pass_no || '—'}` : '—' },
+        { lbl: 'OUR GST INVOICE NO.', val: plain.invoice_no || 'N/A' },
+      ],
+      [
+        { lbl: 'CUSTOMER PO NO.', val: plain.customer_po_no || 'Without PO' },
+        { lbl: 'DISPATCH / BILLING DATE', val: plain.dispatched_at ? fmtDate(plain.dispatched_at) : '—' },
+      ],
+    ];
+
+    billRows.forEach(([leftCell, rightCell]) => {
+      const bh = 36;
+      doc.rect(L, y, W, bh).lineWidth(0.6).strokeColor(BORDER).stroke();
+      doc.moveTo(midX, y).lineTo(midX, y + bh).strokeColor(BORDER).stroke();
+
+      doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7)
+        .text(leftCell.lbl, L + 10, y + 7, { width: halfW - 20, lineBreak: false });
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.8)
+        .text(leftCell.val, L + 10, y + 19, { width: halfW - 20, lineBreak: false, ellipsis: true });
+
+      doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7)
+        .text(rightCell.lbl, midX + 10, y + 7, { width: halfW - 20, lineBreak: false });
+      doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.8)
+        .text(rightCell.val, midX + 10, y + 19, { width: halfW - 20, lineBreak: false, ellipsis: true });
+
+      y += bh;
+    });
+
+    // Clean Footer Note
+    doc.fillColor(MUTED).font('Helvetica').fontSize(7.5)
+      .text(
+        `Please verify this job card and give approval before machining. This is a computer-generated document of ${brand.name.replace(/\.+$/, '')}.`,
+        L,
+        Math.min(y + 12, 800),
+        { width: W, align: 'center' }
+      );
   });
 
-  return { filename: `RouteCard-${plain.route_card_no}.pdf`, buffer };
+  return { filename: `JobCard-${plain.route_card_no}.pdf`, buffer };
 }
 
 // ---------------------------------------------------------------------------
@@ -344,10 +560,10 @@ async function generateJobWorkChallanPdf(routeCardId, type = 'heat_treatment') {
     : plain.heat_treatment_in_qty || 0;
 
   const title = isCoating
-    ? mode === 'IN_HOUSE' ? 'COATING IN-HOUSE TRANSFER SLIP' : 'COATING JOB-WORK CHALLAN'
+    ? mode === 'IN_HOUSE' ? 'COATING IN-HOUSE SLIP' : 'COATING JOB-WORK CHALLAN'
     : isRusting
-    ? mode === 'IN_HOUSE' ? 'RUSTING IN-HOUSE TRANSFER SLIP' : 'RUSTING JOB-WORK CHALLAN'
-    : mode === 'IN_HOUSE' ? 'HEAT TREAT IN-HOUSE SLIP' : 'HEAT TREAT JOB-WORK CHALLAN';
+    ? mode === 'IN_HOUSE' ? 'RUSTING IN-HOUSE SLIP' : 'RUSTING JOB-WORK CHALLAN'
+    : mode === 'IN_HOUSE' ? 'HEAT TREAT IN-HOUSE SLIP' : 'HEAT TREAT CHALLAN';
 
   const buffer = await buildPdfBuffer((doc) => {
     drawHeader(doc, title, challanNo, sentAt);
@@ -358,7 +574,7 @@ async function generateJobWorkChallanPdf(routeCardId, type = 'heat_treatment') {
       ['Vendor / Dept', vendor?.vendor_name || dept || (mode === 'IN_HOUSE' ? 'In-House Shop' : 'Outsourced Vendor')],
       ['Vendor GSTIN', vendor?.gst_number || '—'],
       ['Contact', vendor?.contact_person || vendor?.mobile || '—'],
-      ['Route Card No', plain.route_card_no],
+      ['Job Card No', plain.route_card_no],
       ['Part Name / No', `${plain.part_name} (${plain.part_number || '—'})`],
       ['Material Grade', plain.material_grade || '—'],
       ['RM Heat No', plain.rm_heat_number || '—'],
@@ -388,8 +604,8 @@ async function generateJobWorkChallanPdf(routeCardId, type = 'heat_treatment') {
       drawSectionTitle(doc, 'Heat Treatment Specification');
       const rows = (plain.heatTreatments || [])
         .filter((s) => s.enabled)
-        .map((s) => [s.step_order, s.process_name, s.target_hardness || 'As per drawing', s.temperature_c || '—', s.status]);
-      drawSimpleTable(doc, ['Step', 'Sub-Process', 'Target Hardness', 'Temp (°C)', 'Status'], rows, [45, 160, 130, 90, 90]);
+        .map((s) => [s.step_order, s.process_name, `${s.qty || plain.good_qty || 0} Pcs`, s.temperature_c || '—', s.status]);
+      drawSimpleTable(doc, ['Step', 'Sub-Process', 'Qty', 'Temp (°C)', 'Status'], rows, [45, 175, 85, 100, 110]);
     }
 
     doc.moveDown(2);
@@ -403,7 +619,7 @@ async function generateJobWorkChallanPdf(routeCardId, type = 'heat_treatment') {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Stage 9: Final Inspection & QC Traceability Certificate PDF
+// 4. Stage 8: Final Inspection & QC Traceability Certificate PDF
 // ---------------------------------------------------------------------------
 async function generateQcCertificatePdf(routeCardId) {
   const trace = await routeCardService.getTraceability(routeCardId);
@@ -411,7 +627,7 @@ async function generateQcCertificatePdf(routeCardId) {
   const buffer = await buildPdfBuffer((doc) => {
     drawHeader(
       doc,
-      'FINAL INSPECTION CERTIFICATE',
+      'FINAL INSPECTION CERT',
       trace.final_inspection.certificate_no || `FIC-${trace.route_card_no}`,
       trace.final_inspection.signed_off_at || new Date()
     );
@@ -420,7 +636,7 @@ async function generateQcCertificatePdf(routeCardId) {
     drawKeyValueGrid(doc, [
       ['Customer', trace.customer_order.customer_name],
       ['Customer PO No', trace.customer_order.customer_po_no || '—'],
-      ['Route Card No', trace.route_card_no],
+      ['Job Card No', trace.route_card_no],
       ['Part Name / No', `${trace.part.part_name} / ${trace.part.part_number || '—'}`],
       ['Drawing / Rev', `${trace.part.drawing_no || '—'} (${trace.part.drawing_rev || '—'})`],
       ['Material Grade', trace.raw_material.material_grade || '—'],
@@ -452,7 +668,7 @@ async function generateQcCertificatePdf(routeCardId) {
     drawKeyValueGrid(doc, [
       ['Final QC Status', trace.final_inspection.status],
       ['Certificate No', trace.final_inspection.certificate_no || 'Pending'],
-      ['QC Lead Sign-Off', trace.final_inspection.signed_off_by || 'Pending'],
+      ['Admin / QC Sign-Off', trace.final_inspection.signed_off_by || 'Pending'],
       ['Sign-Off Timestamp', fmtDate(trace.final_inspection.signed_off_at)],
     ]);
 
@@ -463,7 +679,7 @@ async function generateQcCertificatePdf(routeCardId) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Stage 11: Packing List, Delivery Challan & Gate Pass PDF
+// 5. Stage 10: Packing List, Delivery Challan & Gate Pass PDF
 // ---------------------------------------------------------------------------
 async function generateDispatchPackPdf(routeCardId) {
   const card = await routeCardService.getRouteCardById(routeCardId);
@@ -472,7 +688,7 @@ async function generateDispatchPackPdf(routeCardId) {
   const buffer = await buildPdfBuffer((doc) => {
     drawHeader(
       doc,
-      'DELIVERY CHALLAN / PACKING LIST',
+      'DELIVERY CHALLAN / PACKING',
       plain.challan_no || `DC-${plain.route_card_no}`,
       plain.dispatched_at || new Date()
     );
@@ -482,7 +698,7 @@ async function generateDispatchPackPdf(routeCardId) {
       ['Customer', plain.customer?.company_name || plain.customer_name],
       ['Delivery Address', plain.customer?.address || '—'],
       ['Customer PO No', plain.customer_po_no || '—'],
-      ['Route Card No', plain.route_card_no],
+      ['Job Card No', plain.route_card_no],
       ['Packing List No', plain.packing_list_no || '—'],
       ['Gate Pass No', plain.gate_pass_no || '—'],
       ['GST Invoice No', plain.invoice_no || '—'],

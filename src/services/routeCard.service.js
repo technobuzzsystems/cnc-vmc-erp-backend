@@ -282,12 +282,32 @@ async function getRouteCardById(id, transaction = null) {
 async function createRouteCard(payload, user, externalTx = null) {
   const runner = async (transaction) => {
     if (!payload.part_name || !String(payload.part_name).trim()) {
-      const err = new Error('part_name is required to create a Route Card');
+      const err = new Error('part_name is required to create a Job Card');
       err.statusCode = 400;
       throw err;
     }
 
-    const route_card_no = payload.route_card_no || (await generateCode(RouteCard, 'route_card_no', 'RC', transaction));
+    // Verify Raw Material stock availability before creating a Job Card
+    const requestedGrade = String(payload.material_grade || '').trim();
+    const requiredRmQty = Number(payload.rm_required_qty ?? 0);
+    if (requestedGrade && payload.skip_rm_stock_check !== true) {
+      const avail = await rmInventoryService.checkAvailability({
+        grade: requestedGrade,
+        required_qty: requiredRmQty > 0 ? requiredRmQty : 0.001,
+      });
+      if (!avail.available) {
+        const err = new Error(
+          avail.total_available <= 0
+            ? `Raw Material "${requestedGrade}" is not available in stock (Available: 0). Please add Raw Material Stock first, then proceed.`
+            : `Insufficient Raw Material stock for "${requestedGrade}" (Available: ${avail.total_available} ${avail.unit}, Required: ${requiredRmQty} ${avail.unit}). Please add stock first, then proceed.`
+        );
+        err.statusCode = 400;
+        err.code = 'RM_STOCK_UNAVAILABLE';
+        throw err;
+      }
+    }
+
+    const route_card_no = payload.route_card_no || (await generateCode(RouteCard, 'route_card_no', 'JC', transaction));
     let customerName = payload.customer_name || null;
     if (!customerName && payload.customer_id) {
       const cust = await Customer.findByPk(payload.customer_id, { transaction });
