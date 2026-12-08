@@ -222,9 +222,17 @@ async function listRouteCards(filters = {}, user = null) {
 
   return RouteCard.findAll({
     where,
+    attributes: {
+      exclude: ['marking_qr_data'],
+    },
     include: [
       { model: Customer, as: 'customer', attributes: ['id', 'customer_code', 'name', 'company_name'], required: false },
-      { model: RouteCardHeatTreatment, as: 'heatTreatments', required: false },
+      {
+        model: RouteCardHeatTreatment,
+        as: 'heatTreatments',
+        attributes: ['id', 'step_order', 'process_name', 'status', 'qty', 'enabled'],
+        required: false,
+      },
       { model: VendorMaster, as: 'heatTreatmentVendor', attributes: ['id', 'vendor_name'], required: false },
       { model: VendorMaster, as: 'rustingVendor', attributes: ['id', 'vendor_name'], required: false },
       { model: VendorMaster, as: 'coatingVendor', attributes: ['id', 'vendor_name'], required: false },

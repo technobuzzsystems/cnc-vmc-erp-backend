@@ -35,6 +35,12 @@ const sequelize = new Sequelize(config.database, config.username, config.passwor
   port: config.port,
   dialect: config.dialect || 'postgres',
   logging: config.logging, // Set to console.log to debug SQL queries
+  pool: {
+    max: 15,
+    min: 2,
+    acquire: 30000,
+    idle: 10000,
+  },
   define: {
     timestamps: true,
     underscored: true,
