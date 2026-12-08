@@ -33,11 +33,21 @@ const {
   ATTACHMENT_DOC_TYPES,
   getNextStage,
   getReworkStage,
+  getStagePosition,
+  parseProcessSequence,
   assertStageUnlocked,
 } = require('../utils/cncVmcWorkflow');
 const rmInventoryService = require('./rmInventory.service');
 const adminNotificationService = require('./adminNotification.service');
 const { roundMoney } = require('../utils/mathHelpers');
+
+function assertAtLeastOneMachine(cncRequired, vmcRequired) {
+  if (!cncRequired && !vmcRequired) {
+    const err = new Error('At least one of CNC or VMC is required for a job card.');
+    err.statusCode = 400;
+    throw err;
+  }
+}
 
 function isAdminUser(user) {
   const code = String(user?.role_code || '').trim().toUpperCase();
@@ -323,6 +333,9 @@ async function createRouteCard(payload, user, externalTx = null) {
       payload.coating_required !== undefined
         ? Boolean(payload.coating_required)
         : payload.coating_type !== 'None';
+    const cncRequired = payload.cnc_required !== false;
+    const vmcRequired = payload.vmc_required !== false;
+    assertAtLeastOneMachine(cncRequired, vmcRequired);
 
     const card = await RouteCard.create(
       {
@@ -362,6 +375,11 @@ async function createRouteCard(payload, user, externalTx = null) {
         coating_vendor_id: payload.coating_vendor_id || null,
         coating_department: payload.coating_department || null,
         coating_status: coatingRequired ? 'PENDING' : 'SKIPPED',
+        cnc_required: cncRequired,
+        cnc_status: cncRequired ? 'PENDING' : 'SKIPPED',
+        vmc_required: vmcRequired,
+        vmc_status: vmcRequired ? 'PENDING' : 'SKIPPED',
+        process_sequence: parseProcessSequence(payload.process_sequence),
         marking_type: payload.marking_type || 'Laser Marking',
         marking_text: payload.marking_text || `${payload.part_number || payload.part_name} / ${route_card_no}`,
         unit_price: Number(payload.unit_price || 0),
@@ -400,7 +418,7 @@ async function createRouteCard(payload, user, externalTx = null) {
       null,
       startStage,
       'ROUTE_CARD_CREATED',
-      `Created Route Card ${route_card_no} (PO: ${card.customer_po_no || 'Pending'}, Qty: ${qty} | HT: ${htRequired ? 'Yes' : 'No'}, Rusting: ${rustingRequired ? 'Yes' : 'No'}, Coating: ${coatingRequired ? 'Yes' : 'No'})`,
+      `Created Route Card ${route_card_no} (PO: ${card.customer_po_no || 'Pending'}, Qty: ${qty} | HT: ${htRequired ? 'Yes' : 'No'}, Rusting: ${rustingRequired ? 'Yes' : 'No'}, CNC: ${cncRequired ? 'Yes' : 'No'}, VMC: ${vmcRequired ? 'Yes' : 'No'}, Coating: ${coatingRequired ? 'Yes' : 'No'})`,
       user,
       transaction
     );
@@ -809,6 +827,17 @@ async function startOperation(cardId, payload, user) {
       throw err;
     }
 
+    if (stage === 'CNC_QC' && card.cnc_required === false) {
+      const err = new Error('CNC is not required on this job card.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (stage === 'VMC_QC' && card.vmc_required === false) {
+      const err = new Error('VMC is not required on this job card.');
+      err.statusCode = 400;
+      throw err;
+    }
+
     assertStageUnlocked(card, stage, `Start ${stage}`);
 
     // Prevent starting duplicate open run in same stage
@@ -930,11 +959,16 @@ async function completeOperation(cardId, opId, payload, user) {
     assertStageUnlocked(card, opLog.stage, `Complete ${opLog.stage}`);
 
     const endedAt = payload.ended_at ? new Date(payload.ended_at) : new Date();
-    const computedMins = Math.max(
-      1,
-      Number(((endedAt.getTime() - new Date(opLog.started_at).getTime()) / 60000).toFixed(2))
-    );
-    const runTimeMins = payload.run_time_mins != null ? Number(payload.run_time_mins) : computedMins;
+    const startedAt = opLog.started_at ? new Date(opLog.started_at) : endedAt;
+    const elapsedMs = Math.max(0, endedAt.getTime() - startedAt.getTime());
+    const clockMins = Number((elapsedMs / 60000).toFixed(2));
+    const computedMins = Math.max(1, clockMins);
+    const measureActual = payload.measure_actual_runtime !== false && Boolean(opLog.started_at);
+    const runTimeMins = measureActual
+      ? clockMins
+      : payload.run_time_mins != null
+        ? Number(payload.run_time_mins)
+        : computedMins;
     const outputQty = Number(payload.output_qty ?? opLog.input_qty ?? card.good_qty);
     const hourlyRate = Number(payload.machine_hourly_rate ?? opLog.machine_hourly_rate ?? 0);
     const opCost =
@@ -1047,6 +1081,17 @@ async function recordQcGate(id, payload, user) {
       throw err;
     }
 
+    if (qcGate === 'CNC_QC' && card.cnc_required === false) {
+      const err = new Error('CNC is not required on this job card.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (qcGate === 'VMC_QC' && card.vmc_required === false) {
+      const err = new Error('VMC is not required on this job card.');
+      err.statusCode = 400;
+      throw err;
+    }
+
     assertStageUnlocked(card, qcGate, `${qcGate} Inspection`);
 
     // Enforce pre-gate completion checks
@@ -1078,7 +1123,7 @@ async function recordQcGate(id, payload, user) {
     const passedQty = Number(payload.passed_qty ?? (decision === 'PASS' ? inspectedQty : 0));
     const reworkQty = Number(payload.rework_qty ?? (decision === 'REWORK' ? inspectedQty : 0));
     const rejectedQty = Number(payload.rejected_qty ?? (decision === 'REJECT' ? inspectedQty : 0));
-    const reworkTarget = decision === 'REWORK' ? getReworkStage(qcGate, payload.rework_target_stage) : null;
+    const reworkTarget = decision === 'REWORK' ? getReworkStage(qcGate, payload.rework_target_stage, card) : null;
 
     let actionTaken = 'PROCEED';
     if (qcGate === 'RM_QC' && (decision === 'REJECT' || decision === 'HOLD')) {
@@ -1265,10 +1310,10 @@ async function performStageAction(id, payload, user) {
       order: [['id', 'DESC']],
     });
     if (openOp) {
-      return completeOperation(id, openOp.id, payload, user);
+      return completeOperation(id, openOp.id, { ...payload, measure_actual_runtime: true }, user);
     }
     const { operation_id } = await startOperation(id, { ...payload, stage }, user);
-    return completeOperation(id, operation_id, payload, user);
+    return completeOperation(id, operation_id, { ...payload, measure_actual_runtime: false }, user);
   }
 
   // Unified Process IN / OUT Ledger delegation for Heat Treatment, Rusting & Coating
@@ -1385,7 +1430,65 @@ async function performStageAction(id, payload, user) {
           }
           changes.push(`Coating=${req ? 'Required' : 'Not Required'}`);
         }
+        const machineStageKey = { cnc_required: 'CNC_QC', vmc_required: 'VMC_QC' };
+        const machineStatusField = { cnc_required: 'cnc_status', vmc_required: 'vmc_status' };
+        for (const field of ['cnc_required', 'vmc_required']) {
+          if (payload[field] === undefined) continue;
+          const req = Boolean(payload[field]);
+          const statusField = machineStatusField[field];
+          const status = card[statusField] || 'PENDING';
+          if (!['PENDING', 'SKIPPED'].includes(status)) {
+            const err = new Error(`Cannot change ${field === 'cnc_required' ? 'CNC' : 'VMC'} after that stage has started.`);
+            err.statusCode = 400;
+            throw err;
+          }
+          const stageKey = machineStageKey[field];
+          if (req && status === 'SKIPPED' && getStagePosition(card.current_stage, card) > getStagePosition(stageKey, card)) {
+            const err = new Error(`Cannot turn ${field === 'cnc_required' ? 'CNC' : 'VMC'} back on after the job has moved past it.`);
+            err.statusCode = 400;
+            throw err;
+          }
+          updates[field] = req;
+          if (!req && status === 'PENDING') updates[statusField] = 'SKIPPED';
+          if (req && status === 'SKIPPED') updates[statusField] = 'PENDING';
+          changes.push(`${field === 'cnc_required' ? 'CNC' : 'VMC'}=${req ? 'Required' : 'Not Required'}`);
+        }
+        const nextCnc = updates.cnc_required !== undefined ? updates.cnc_required : card.cnc_required !== false;
+        const nextVmc = updates.vmc_required !== undefined ? updates.vmc_required : card.vmc_required !== false;
+        assertAtLeastOneMachine(nextCnc, nextVmc);
+        const mergedCard = { ...card.get({ plain: true }), ...updates };
+        if (card.current_stage === 'CNC_QC' && updates.cnc_required === false) {
+          toStage = getNextStage('CNC_QC', mergedCard);
+          updates.current_stage = toStage;
+          updates.status = 'ACTIVE';
+        }
+        if (card.current_stage === 'VMC_QC' && updates.vmc_required === false) {
+          toStage = getNextStage('VMC_QC', mergedCard);
+          updates.current_stage = toStage;
+          updates.status = 'ACTIVE';
+        }
         autoNotes = autoNotes || `Updated optional stages: ${changes.join(', ')}`;
+        break;
+      }
+
+      case 'SET_PROCESS_SEQUENCE': {
+        if (!['QUOTE_PO', 'RM_QC'].includes(card.current_stage)) {
+          const err = new Error('Process order can be changed only before the first process stage starts.');
+          err.statusCode = 400;
+          throw err;
+        }
+        const started = ['heat_treatment_status', 'rusting_status', 'cnc_status', 'vmc_status', 'coating_status'].some(
+          (field) => card[field] && !['PENDING', 'SKIPPED'].includes(card[field])
+        );
+        if (started) {
+          const err = new Error('Process order cannot be changed after a process stage has started.');
+          err.statusCode = 400;
+          throw err;
+        }
+        const sequence = parseProcessSequence(payload.process_sequence);
+        updates.process_sequence = sequence;
+        const shown = sequence || ['HEAT_TREATMENT', 'RUSTING', 'CNC_QC', 'VMC_QC', 'COATING'];
+        autoNotes = autoNotes || `Process order set: ${shown.join(' → ')}`;
         break;
       }
 
@@ -1532,10 +1635,10 @@ async function performStageAction(id, payload, user) {
         updates.rusting_required = false;
         updates.rusting_type = 'None';
         updates.rusting_status = 'SKIPPED';
-        toStage = 'CNC_QC';
+        toStage = getNextStage('RUSTING', card) || 'CNC_QC';
         updates.current_stage = toStage;
         updates.status = 'ACTIVE';
-        autoNotes = autoNotes || 'Rusting marked Not Required (Skipped) → CNC_QC';
+        autoNotes = autoNotes || `Rusting marked Not Required (Skipped) → ${toStage}`;
         break;
       }
 
@@ -1880,6 +1983,9 @@ async function getTraceability(id) {
       started_at: op.started_at,
       ended_at: op.ended_at,
       run_time_mins: Number(op.run_time_mins || 0),
+      elapsed_seconds: op.started_at && op.ended_at
+        ? Math.max(0, Math.floor((new Date(op.ended_at).getTime() - new Date(op.started_at).getTime()) / 1000))
+        : null,
       input_qty: op.input_qty,
       output_qty: op.output_qty,
     })),

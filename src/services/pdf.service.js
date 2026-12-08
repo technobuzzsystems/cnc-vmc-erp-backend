@@ -325,10 +325,10 @@ async function generateRouteCardPdf(routeCardId) {
       .text('MACHINING & QUALITY', midX + 10, y + 5.5, { width: R - midX - 16, lineBreak: false });
     y += 19;
 
-    const cncMachineTxt = plain.cncMachine?.name || (plain.operationLogs || []).find((o) => o.stage === 'CNC_QC')?.machine_name || '—';
-    const cncOpTxt = plain.cncOperator?.full_name || (plain.operationLogs || []).find((o) => o.stage === 'CNC_QC')?.operator_name || '—';
-    const vmcMachineTxt = plain.vmcMachine?.name || (plain.operationLogs || []).find((o) => o.stage === 'VMC_QC')?.machine_name || '—';
-    const vmcOpTxt = plain.vmcOperator?.full_name || (plain.operationLogs || []).find((o) => o.stage === 'VMC_QC')?.operator_name || '—';
+    const cncMachineTxt = plain.cnc_required === false ? 'Skipped' : plain.cncMachine?.name || (plain.operationLogs || []).find((o) => o.stage === 'CNC_QC')?.machine_name || '—';
+    const cncOpTxt = plain.cnc_required === false ? 'Skipped' : plain.cncOperator?.full_name || (plain.operationLogs || []).find((o) => o.stage === 'CNC_QC')?.operator_name || '—';
+    const vmcMachineTxt = plain.vmc_required === false ? 'Skipped' : plain.vmcMachine?.name || (plain.operationLogs || []).find((o) => o.stage === 'VMC_QC')?.machine_name || '—';
+    const vmcOpTxt = plain.vmc_required === false ? 'Skipped' : plain.vmcOperator?.full_name || (plain.operationLogs || []).find((o) => o.stage === 'VMC_QC')?.operator_name || '—';
 
     const leftSpecs = [
       ['Part Name', plain.part_name || '—'],
@@ -427,8 +427,8 @@ async function generateRouteCardPdf(routeCardId) {
       ['Job Qty. (Ordered / Good)', `${plain.quantity || 0}`, `${plain.good_qty || 0}`, `Rework: ${plain.rework_qty || 0}  •  Rejected: ${plain.rejected_qty || 0}`],
       [`Heat Treatment  [${plain.heat_treatment_required ? 'Y' : 'N'}]`, plain.heat_treatment_required ? `${plain.heat_treatment_out_qty || plain.quantity}` : '0', plain.heat_treatment_required ? `${plain.heat_treatment_in_qty || 0}` : '—', htRemark],
       [`Rusting Process  [${plain.rusting_required ? 'Y' : 'N'}]`, plain.rusting_required ? `${plain.rusting_out_qty || plain.quantity}` : '0', plain.rusting_required ? `${plain.rusting_in_qty || 0}` : '—', rustRemark],
-      ['CNC Machining + QC', `${plain.quantity || 0}`, `${plain.cnc_output_qty || 0}`, `${plain.cnc_status || 'PENDING'} • ${plain.cnc_run_time_mins || 0}m • QC: ${plain.cnc_qc_status || 'PENDING'}`],
-      ['VMC Machining + QC', `${plain.cnc_output_qty || plain.good_qty || 0}`, `${plain.vmc_output_qty || 0}`, `${plain.vmc_status || 'PENDING'} • ${plain.vmc_run_time_mins || 0}m • QC: ${plain.vmc_qc_status || 'PENDING'}`],
+      [`CNC Machining + QC  [${plain.cnc_required === false ? 'N' : 'Y'}]`, plain.cnc_required === false ? '0' : `${plain.quantity || 0}`, plain.cnc_required === false ? '—' : `${plain.cnc_output_qty || 0}`, plain.cnc_required === false ? 'Skipped' : `${plain.cnc_status || 'PENDING'} • ${plain.cnc_run_time_mins || 0}m • QC: ${plain.cnc_qc_status || 'PENDING'}`],
+      [`VMC Machining + QC  [${plain.vmc_required === false ? 'N' : 'Y'}]`, plain.vmc_required === false ? '0' : `${plain.cnc_output_qty || plain.good_qty || 0}`, plain.vmc_required === false ? '—' : `${plain.vmc_output_qty || 0}`, plain.vmc_required === false ? 'Skipped' : `${plain.vmc_status || 'PENDING'} • ${plain.vmc_run_time_mins || 0}m • QC: ${plain.vmc_qc_status || 'PENDING'}`],
       [`Surface Coating  [${plain.coating_required ? 'Y' : 'N'}]`, plain.coating_required ? `${plain.coating_out_qty || plain.good_qty}` : '0', plain.coating_required ? `${plain.coating_in_qty || plain.coating_completed_qty || 0}` : '—', coatRemark],
       ['Part Marking & Traceability', `${plain.good_qty || 0}`, `${plain.marking_completed_qty || 0}`, markRemark],
     ];

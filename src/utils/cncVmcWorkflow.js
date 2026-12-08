@@ -3,8 +3,8 @@ const ROUTE_CARD_STAGES = [
   { key: 'RM_QC', order: 2, label: 'R.M. Issue + QC Gate', shortLabel: 'R.M. + QC', hasQcGate: true, qcGate: 'RM_QC', reworkTarget: 'RM_QC', isOptional: false },
   { key: 'HEAT_TREATMENT', order: 3, label: 'Heat Treat (Optional • In/Out)', shortLabel: 'Heat Treat', hasQcGate: false, isOptional: true },
   { key: 'RUSTING', order: 4, label: 'Rusting (Optional • In/Out)', shortLabel: 'Rusting', hasQcGate: false, isOptional: true },
-  { key: 'CNC_QC', order: 5, label: 'CNC + QC Gate', shortLabel: 'CNC + QC', hasQcGate: true, qcGate: 'CNC_QC', reworkTarget: 'CNC_QC', isOptional: false },
-  { key: 'VMC_QC', order: 6, label: 'VMC + QC Gate', shortLabel: 'VMC + QC', hasQcGate: true, qcGate: 'VMC_QC', reworkTarget: 'VMC_QC', isOptional: false },
+  { key: 'CNC_QC', order: 5, label: 'CNC + QC Gate', shortLabel: 'CNC + QC', hasQcGate: true, qcGate: 'CNC_QC', reworkTarget: 'CNC_QC', isOptional: true },
+  { key: 'VMC_QC', order: 6, label: 'VMC + QC Gate', shortLabel: 'VMC + QC', hasQcGate: true, qcGate: 'VMC_QC', reworkTarget: 'VMC_QC', isOptional: true },
   { key: 'COATING', order: 7, label: 'Coating (Optional • In/Out)', shortLabel: 'Coating', hasQcGate: false, isOptional: true },
   { key: 'FINAL_INSPECTION', order: 8, label: 'Final Inspection', shortLabel: 'Final QC', hasQcGate: true, qcGate: 'FINAL_INSPECTION', reworkTarget: 'CNC_QC', isOptional: false },
   { key: 'MARKING', order: 9, label: 'Marking', shortLabel: 'Marking', hasQcGate: false, isOptional: false },
@@ -13,6 +13,10 @@ const ROUTE_CARD_STAGES = [
 ];
 
 const STAGE_KEYS = ROUTE_CARD_STAGES.map((s) => s.key);
+
+const PROCESS_STAGE_KEYS = ['HEAT_TREATMENT', 'RUSTING', 'CNC_QC', 'VMC_QC', 'COATING'];
+const FIXED_START = ['QUOTE_PO', 'RM_QC'];
+const FIXED_END = ['FINAL_INSPECTION', 'MARKING', 'DISPATCH_BILLING', 'COMPLETED'];
 
 const QC_GATE_STAGES = ['RM_QC', 'CNC_QC', 'VMC_QC', 'FINAL_INSPECTION'];
 
@@ -109,16 +113,61 @@ function isStageSkippedForCard(stageKey, routeCard = {}) {
   if (stageKey === 'COATING') {
     return routeCard.coating_required === false || !routeCard.coating_type || routeCard.coating_type === 'None';
   }
+  if (stageKey === 'CNC_QC') {
+    return routeCard.cnc_required === false;
+  }
+  if (stageKey === 'VMC_QC') {
+    return routeCard.vmc_required === false;
+  }
   return false;
 }
 
-function getNextStage(currentStage, routeCard = {}) {
-  let idx = STAGE_KEYS.indexOf(currentStage);
-  if (idx === -1 || idx >= STAGE_KEYS.length - 1) return null;
+function parseProcessSequence(value) {
+  if (!value) return null;
+  let raw = value;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(raw)) return null;
 
-  while (idx < STAGE_KEYS.length - 1) {
+  const seen = new Set();
+  const ordered = [];
+  for (const key of raw) {
+    const stageKey = String(key || '').toUpperCase();
+    if (PROCESS_STAGE_KEYS.includes(stageKey) && !seen.has(stageKey)) {
+      seen.add(stageKey);
+      ordered.push(stageKey);
+    }
+  }
+  if (!ordered.length) return null;
+  for (const stageKey of PROCESS_STAGE_KEYS) {
+    if (!seen.has(stageKey)) ordered.push(stageKey);
+  }
+  const isDefault = ordered.every((stageKey, index) => stageKey === PROCESS_STAGE_KEYS[index]);
+  return isDefault ? null : ordered;
+}
+
+function getStageKeysForCard(routeCard = {}) {
+  const process = parseProcessSequence(routeCard.process_sequence) || PROCESS_STAGE_KEYS;
+  return [...FIXED_START, ...process, ...FIXED_END];
+}
+
+function getStagePosition(stageKey, routeCard = {}) {
+  return getStageKeysForCard(routeCard).indexOf(stageKey);
+}
+
+function getNextStage(currentStage, routeCard = {}) {
+  const keys = getStageKeysForCard(routeCard);
+  let idx = keys.indexOf(currentStage);
+  if (idx === -1 || idx >= keys.length - 1) return null;
+
+  while (idx < keys.length - 1) {
     idx += 1;
-    const candidate = STAGE_KEYS[idx];
+    const candidate = keys[idx];
     if (!isStageSkippedForCard(candidate, routeCard)) {
       return candidate;
     }
@@ -126,7 +175,7 @@ function getNextStage(currentStage, routeCard = {}) {
   return 'COMPLETED';
 }
 
-function getReworkStage(qcGate, requestedTarget) {
+function getReworkStage(qcGate, requestedTarget, routeCard) {
   const allowedTargets = {
     RM_QC: ['RM_QC'],
     CNC_QC: ['CNC_QC'],
@@ -134,12 +183,19 @@ function getReworkStage(qcGate, requestedTarget) {
     FINAL_INSPECTION: ['CNC_QC', 'VMC_QC', 'COATING', 'RUSTING'],
   };
 
-  const validList = allowedTargets[qcGate] || [qcGate];
+  let validList = allowedTargets[qcGate] || [qcGate];
+  if (routeCard) {
+    const filtered = validList.filter((stage) => !isStageSkippedForCard(stage, routeCard));
+    if (filtered.length) validList = filtered;
+  }
   if (requestedTarget && validList.includes(requestedTarget)) {
     return requestedTarget;
   }
   const meta = getStageMeta(qcGate);
-  return meta?.reworkTarget || validList[0] || qcGate;
+  if (meta?.reworkTarget && validList.includes(meta.reworkTarget)) {
+    return meta.reworkTarget;
+  }
+  return validList[0] || qcGate;
 }
 
 function assertStageUnlocked(card, expectedStage, actionLabel) {
@@ -177,6 +233,10 @@ function assertStageUnlocked(card, expectedStage, actionLabel) {
 module.exports = {
   ROUTE_CARD_STAGES,
   STAGE_KEYS,
+  PROCESS_STAGE_KEYS,
+  parseProcessSequence,
+  getStageKeysForCard,
+  getStagePosition,
   QC_GATE_STAGES,
   QC_DECISIONS,
   ROUTE_CARD_STATUSES,

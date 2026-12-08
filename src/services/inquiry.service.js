@@ -450,6 +450,18 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
         : payload.coating_type === 'None'
         ? false
         : Number(latestEst?.coating_cost || 0) > 0 || Boolean(payload.coating_type);
+    let defaultCncReq =
+      payload.cnc_required !== undefined
+        ? Boolean(payload.cnc_required)
+        : Number(latestEst?.cnc_hours || 0) > 0 || Number(latestEst?.cnc_cost || 0) > 0;
+    let defaultVmcReq =
+      payload.vmc_required !== undefined
+        ? Boolean(payload.vmc_required)
+        : Number(latestEst?.vmc_hours || 0) > 0 || Number(latestEst?.vmc_cost || 0) > 0;
+    if (payload.cnc_required === undefined && payload.vmc_required === undefined && !defaultCncReq && !defaultVmcReq) {
+      defaultCncReq = true;
+      defaultVmcReq = true;
+    }
 
     const routeCard = await routeCardService.createRouteCard(
       {
@@ -485,6 +497,9 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
         coating_mode: payload.coating_mode || 'VENDOR',
         coating_vendor_id: payload.coating_vendor_id || null,
         coating_department: payload.coating_department || null,
+        cnc_required: defaultCncReq,
+        vmc_required: defaultVmcReq,
+        process_sequence: payload.process_sequence,
         marking_type: payload.marking_type || 'Laser Marking',
         marking_text: payload.marking_text || null,
         unit_price: latestEst?.unit_price || 0,

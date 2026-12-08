@@ -27,6 +27,7 @@ const RouteCard = sequelize.define(
     priority: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'Normal' },
     due_date: { type: DataTypes.DATEONLY, allowNull: true },
     current_stage: { type: DataTypes.STRING(40), allowNull: false, defaultValue: 'QUOTE_PO' },
+    process_sequence: { type: DataTypes.JSON, allowNull: true },
     status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'ACTIVE' },
 
     // Stage 2: Raw Material + Incoming QC Gate
@@ -85,7 +86,8 @@ const RouteCard = sequelize.define(
     roughing_output_qty: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     roughing_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
 
-    // Stage 5: CNC Machining + CNC QC Gate
+    // Stage 5: CNC Machining + CNC QC Gate (optional per job; existing cards stay required)
+    cnc_required: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     cnc_machine_id: { type: DataTypes.INTEGER, allowNull: true },
     cnc_operator_id: { type: DataTypes.INTEGER, allowNull: true },
     cnc_program_no: { type: DataTypes.STRING(100), allowNull: true },
@@ -97,7 +99,8 @@ const RouteCard = sequelize.define(
     cnc_cost: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     cnc_qc_status: { type: DataTypes.STRING(30), allowNull: false, defaultValue: 'PENDING' },
 
-    // Stage 6: VMC Machining + VMC QC Gate
+    // Stage 6: VMC Machining + VMC QC Gate (optional per job; existing cards stay required)
+    vmc_required: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     vmc_machine_id: { type: DataTypes.INTEGER, allowNull: true },
     vmc_operator_id: { type: DataTypes.INTEGER, allowNull: true },
     vmc_program_no: { type: DataTypes.STRING(100), allowNull: true },
