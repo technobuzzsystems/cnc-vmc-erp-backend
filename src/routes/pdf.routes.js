@@ -11,5 +11,7 @@ router.get('/job-work-challan/:id', authorize('route_cards.view', 'route_cards.p
 router.get('/qc-certificate/:id', authorize('route_cards.view', 'route_cards.print'), pdfController.qcCertificatePdf);
 router.get('/dispatch/:id', authorize('route_cards.view', 'workflow.dispatch.manage'), pdfController.dispatchPackPdf);
 router.get('/invoice/:invoiceId', authorize('invoice.view', 'route_cards.print'), pdfController.invoicePdf);
+router.get('/machine-time-summary', authorize('route_cards.view', 'route_cards.print', 'reports.view'), pdfController.machineTimeSummaryPdf);
+router.get('/machine-time-report/:id', authorize('route_cards.view', 'route_cards.print', 'reports.view'), pdfController.machineTimeReportPdf);
 
 module.exports = router;

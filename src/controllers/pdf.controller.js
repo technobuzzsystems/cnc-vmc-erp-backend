@@ -37,3 +37,13 @@ exports.invoicePdf = asyncHandler(async (req, res) => {
   const result = await pdfService.generateInvoicePdf(req.params.invoiceId);
   sendPdf(res, result);
 });
+
+exports.machineTimeReportPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateMachineTimeReportPdf(req.params.id);
+  sendPdf(res, result);
+});
+
+exports.machineTimeSummaryPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateMachineTimeSummaryPdf(req.query, req.user);
+  sendPdf(res, result);
+});

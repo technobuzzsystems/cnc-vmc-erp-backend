@@ -239,11 +239,18 @@ async function listRouteCards(filters = {}, user = null) {
       { model: Machine, as: 'roughingMachine', attributes: ['id', 'machine_code', 'name'], required: false },
       { model: Machine, as: 'cncMachine', attributes: ['id', 'machine_code', 'name'], required: false },
       { model: Machine, as: 'vmcMachine', attributes: ['id', 'machine_code', 'name'], required: false },
+      {
+        model: RouteCardOperationLog,
+        as: 'operationLogs',
+        attributes: ['id', 'stage', 'run_no', 'is_rework', 'machine_id', 'machine_name', 'operator_name', 'status', 'started_at', 'ended_at', 'run_time_mins'],
+        required: false,
+      },
       { model: User, as: 'dispatchOperator', attributes: ['id', 'full_name', 'username'], required: false },
     ],
     order: [
       ['id', 'DESC'],
       [{ model: RouteCardHeatTreatment, as: 'heatTreatments' }, 'step_order', 'ASC'],
+      [{ model: RouteCardOperationLog, as: 'operationLogs' }, 'id', 'ASC'],
     ],
   });
 }
