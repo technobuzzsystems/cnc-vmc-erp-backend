@@ -281,6 +281,79 @@ async function updateStatus(id, { status, notes }) {
   return getById(parsedId);
 }
 
+const DEFAULT_PROCESS_SEQUENCE = ['HEAT_TREATMENT', 'RUSTING', 'CNC_QC', 'VMC_QC', 'COATING'];
+
+function normalizeProcessSequence(seq) {
+  if (!Array.isArray(seq)) return [...DEFAULT_PROCESS_SEQUENCE];
+  const valid = seq.filter((k) => DEFAULT_PROCESS_SEQUENCE.includes(k));
+  const missing = DEFAULT_PROCESS_SEQUENCE.filter((k) => !valid.includes(k));
+  return [...new Set([...valid, ...missing])];
+}
+
+async function saveProcessFlow(id, payload = {}) {
+  const parsedId = parseInt(id, 10);
+  if (Number.isNaN(parsedId)) {
+    const err = new Error('Invalid quotation ID');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const inquiry = await Inquiry.findByPk(parsedId);
+  if (!inquiry) {
+    const err = new Error('Quotation / Inquiry not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const cncRequired = payload.cnc_required !== false;
+  const vmcRequired = payload.vmc_required !== false;
+  if (!cncRequired && !vmcRequired) {
+    const err = new Error('At least one of CNC or VMC must be selected in the Job Card Process Flow.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const heatTreatmentRequired = Boolean(payload.heat_treatment_required);
+  const rustingRequired = Boolean(payload.rusting_required);
+  const coatingRequired = Boolean(payload.coating_required);
+
+  const flow = {
+    heat_treatment_required: heatTreatmentRequired,
+    heat_treatment_mode: payload.heat_treatment_mode === 'VENDOR' ? 'VENDOR' : 'IN_HOUSE',
+    heat_treatment_vendor_id: heatTreatmentRequired && payload.heat_treatment_mode === 'VENDOR' && payload.heat_treatment_vendor_id
+      ? Number(payload.heat_treatment_vendor_id)
+      : null,
+    heat_treatment_department: heatTreatmentRequired && payload.heat_treatment_mode !== 'VENDOR'
+      ? String(payload.heat_treatment_department || '').trim() || null
+      : null,
+    rusting_required: rustingRequired,
+    rusting_type: String(payload.rusting_type || 'Anti-Rust Oil Dip').trim(),
+    rusting_mode: payload.rusting_mode === 'VENDOR' ? 'VENDOR' : 'IN_HOUSE',
+    rusting_vendor_id: rustingRequired && payload.rusting_mode === 'VENDOR' && payload.rusting_vendor_id
+      ? Number(payload.rusting_vendor_id)
+      : null,
+    rusting_department: rustingRequired && payload.rusting_mode !== 'VENDOR'
+      ? String(payload.rusting_department || '').trim() || null
+      : null,
+    cnc_required: cncRequired,
+    vmc_required: vmcRequired,
+    coating_required: coatingRequired,
+    coating_type: coatingRequired ? String(payload.coating_type || 'Black Oxide').trim() : 'None',
+    coating_mode: payload.coating_mode === 'IN_HOUSE' ? 'IN_HOUSE' : 'VENDOR',
+    coating_vendor_id: coatingRequired && payload.coating_mode !== 'IN_HOUSE' && payload.coating_vendor_id
+      ? Number(payload.coating_vendor_id)
+      : null,
+    coating_department: coatingRequired && payload.coating_mode === 'IN_HOUSE'
+      ? String(payload.coating_department || '').trim() || null
+      : null,
+    process_sequence: normalizeProcessSequence(payload.process_sequence),
+    configured_at: new Date().toISOString(),
+  };
+
+  await inquiry.update({ process_flow: flow });
+  return getById(parsedId);
+}
+
 /**
  * Stage 1: CNC & VMC Quotation Cost Calculation
  * Total Cost = RM + Heat Treat + Roughing + CNC + VMC + Coating + Marking + Overhead
@@ -299,29 +372,50 @@ async function calculateEstimation(data) {
   const inquiry_id = data.inquiry_id ? parseInt(data.inquiry_id, 10) : drawing?.inquiry_id || null;
   const inquiry = inquiry_id ? await Inquiry.findByPk(inquiry_id) : null;
 
+  if (inquiry && !inquiry.process_flow) {
+    const err = new Error('Please select and save the Job Card Process Flow first before opening the Cost Sheet.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const flow = inquiry?.process_flow || null;
+  const allowHt = flow ? Boolean(flow.heat_treatment_required) : true;
+  const allowRust = flow ? Boolean(flow.rusting_required) : true;
+  const allowCnc = flow ? flow.cnc_required !== false : true;
+  const allowVmc = flow ? flow.vmc_required !== false : true;
+  const allowCoat = flow ? Boolean(flow.coating_required) : true;
+
   const quantity = Math.max(1, parseInt(data.quantity ?? inquiry?.quantity ?? 1, 10));
   const rm_weight_kg = Number(data.rm_weight_kg || 0);
   const rm_rate_per_kg = Number(data.rm_rate_per_kg || 0);
   const material_cost =
     data.material_cost != null ? roundMoney(data.material_cost) : roundMoney(rm_weight_kg * rm_rate_per_kg);
 
-  const heat_treatment_cost = roundMoney(data.heat_treatment_cost || 0);
-  const rusting_cost = roundMoney(data.rusting_cost || 0);
+  const heat_treatment_cost = allowHt ? roundMoney(data.heat_treatment_cost || 0) : 0;
+  const rusting_cost = allowRust ? roundMoney(data.rusting_cost || 0) : 0;
 
   const roughing_hours = Number(data.roughing_hours || 0);
   const roughing_rate = Number(data.roughing_rate || 0);
   const roughing_cost =
     data.roughing_cost != null ? roundMoney(data.roughing_cost) : roundMoney(roughing_hours * roughing_rate);
 
-  const cnc_hours = Number(data.cnc_hours || 0);
-  const cnc_rate = Number(data.cnc_rate || 850);
-  const cnc_cost = data.cnc_cost != null ? roundMoney(data.cnc_cost) : roundMoney(cnc_hours * cnc_rate);
+  const cnc_hours = allowCnc ? Number(data.cnc_hours || 0) : 0;
+  const cnc_rate = allowCnc ? Number(data.cnc_rate || 850) : 0;
+  const cnc_cost = allowCnc
+    ? data.cnc_cost != null
+      ? roundMoney(data.cnc_cost)
+      : roundMoney(cnc_hours * cnc_rate)
+    : 0;
 
-  const vmc_hours = Number(data.vmc_hours || 0);
-  const vmc_rate = Number(data.vmc_rate || 1200);
-  const vmc_cost = data.vmc_cost != null ? roundMoney(data.vmc_cost) : roundMoney(vmc_hours * vmc_rate);
+  const vmc_hours = allowVmc ? Number(data.vmc_hours || 0) : 0;
+  const vmc_rate = allowVmc ? Number(data.vmc_rate || 1200) : 0;
+  const vmc_cost = allowVmc
+    ? data.vmc_cost != null
+      ? roundMoney(data.vmc_cost)
+      : roundMoney(vmc_hours * vmc_rate)
+    : 0;
 
-  const coating_cost = roundMoney(data.coating_cost || 0);
+  const coating_cost = allowCoat ? roundMoney(data.coating_cost || 0) : 0;
   const marking_cost = roundMoney(data.marking_cost || 0);
 
   const directCost =
@@ -422,6 +516,7 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
     const customerId = await promoteInquiryCustomer(inquiry.id, transaction);
     const latestEst = (inquiry.estimations || []).sort((a, b) => b.id - a.id)[0] || null;
     const latestDrawing = (inquiry.drawings || []).sort((a, b) => b.id - a.id)[0] || null;
+    const savedFlow = inquiry.process_flow || {};
 
     const poNo = payload.customer_po_no || inquiry.customer_po_no || null;
     const poDate = payload.customer_po_date || inquiry.customer_po_date || new Date().toISOString().slice(0, 10);
@@ -439,26 +534,43 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
     const defaultHtReq =
       payload.heat_treatment_required !== undefined
         ? Boolean(payload.heat_treatment_required)
-        : Number(latestEst?.heat_treatment_cost || 0) > 0;
+        : savedFlow.heat_treatment_required !== undefined
+          ? Boolean(savedFlow.heat_treatment_required)
+          : Number(latestEst?.heat_treatment_cost || 0) > 0;
     const defaultRustingReq =
       payload.rusting_required !== undefined
         ? Boolean(payload.rusting_required)
-        : Number(latestEst?.rusting_cost || 0) > 0;
+        : savedFlow.rusting_required !== undefined
+          ? Boolean(savedFlow.rusting_required)
+          : Number(latestEst?.rusting_cost || 0) > 0;
     const defaultCoatingReq =
       payload.coating_required !== undefined
         ? Boolean(payload.coating_required)
-        : payload.coating_type === 'None'
-        ? false
-        : Number(latestEst?.coating_cost || 0) > 0 || Boolean(payload.coating_type);
+        : savedFlow.coating_required !== undefined
+          ? Boolean(savedFlow.coating_required)
+          : payload.coating_type === 'None'
+          ? false
+          : Number(latestEst?.coating_cost || 0) > 0 || Boolean(payload.coating_type);
     let defaultCncReq =
       payload.cnc_required !== undefined
         ? Boolean(payload.cnc_required)
-        : Number(latestEst?.cnc_hours || 0) > 0 || Number(latestEst?.cnc_cost || 0) > 0;
+        : savedFlow.cnc_required !== undefined
+          ? Boolean(savedFlow.cnc_required)
+          : Number(latestEst?.cnc_hours || 0) > 0 || Number(latestEst?.cnc_cost || 0) > 0;
     let defaultVmcReq =
       payload.vmc_required !== undefined
         ? Boolean(payload.vmc_required)
-        : Number(latestEst?.vmc_hours || 0) > 0 || Number(latestEst?.vmc_cost || 0) > 0;
-    if (payload.cnc_required === undefined && payload.vmc_required === undefined && !defaultCncReq && !defaultVmcReq) {
+        : savedFlow.vmc_required !== undefined
+          ? Boolean(savedFlow.vmc_required)
+          : Number(latestEst?.vmc_hours || 0) > 0 || Number(latestEst?.vmc_cost || 0) > 0;
+    if (
+      payload.cnc_required === undefined &&
+      payload.vmc_required === undefined &&
+      savedFlow.cnc_required === undefined &&
+      savedFlow.vmc_required === undefined &&
+      !defaultCncReq &&
+      !defaultVmcReq
+    ) {
       defaultCncReq = true;
       defaultVmcReq = true;
     }
@@ -483,23 +595,23 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
         priority: payload.priority || 'Normal',
         due_date: payload.due_date || null,
         heat_treatment_required: defaultHtReq,
-        heat_treatment_mode: payload.heat_treatment_mode || 'IN_HOUSE',
-        heat_treatment_vendor_id: payload.heat_treatment_vendor_id || null,
-        heat_treatment_department: payload.heat_treatment_department || null,
+        heat_treatment_mode: payload.heat_treatment_mode || savedFlow.heat_treatment_mode || 'IN_HOUSE',
+        heat_treatment_vendor_id: payload.heat_treatment_vendor_id || savedFlow.heat_treatment_vendor_id || null,
+        heat_treatment_department: payload.heat_treatment_department || savedFlow.heat_treatment_department || null,
         heat_treatment_steps: payload.heat_treatment_steps,
         rusting_required: defaultRustingReq,
-        rusting_type: payload.rusting_type || 'Anti-Rust Oil Dip',
-        rusting_mode: payload.rusting_mode || 'IN_HOUSE',
-        rusting_vendor_id: payload.rusting_vendor_id || null,
-        rusting_department: payload.rusting_department || null,
+        rusting_type: payload.rusting_type || savedFlow.rusting_type || 'Anti-Rust Oil Dip',
+        rusting_mode: payload.rusting_mode || savedFlow.rusting_mode || 'IN_HOUSE',
+        rusting_vendor_id: payload.rusting_vendor_id || savedFlow.rusting_vendor_id || null,
+        rusting_department: payload.rusting_department || savedFlow.rusting_department || null,
         coating_required: defaultCoatingReq,
-        coating_type: defaultCoatingReq ? payload.coating_type || 'Black Oxide' : 'None',
-        coating_mode: payload.coating_mode || 'VENDOR',
-        coating_vendor_id: payload.coating_vendor_id || null,
-        coating_department: payload.coating_department || null,
+        coating_type: defaultCoatingReq ? payload.coating_type || savedFlow.coating_type || 'Black Oxide' : 'None',
+        coating_mode: payload.coating_mode || savedFlow.coating_mode || 'VENDOR',
+        coating_vendor_id: payload.coating_vendor_id || savedFlow.coating_vendor_id || null,
+        coating_department: payload.coating_department || savedFlow.coating_department || null,
         cnc_required: defaultCncReq,
         vmc_required: defaultVmcReq,
-        process_sequence: payload.process_sequence,
+        process_sequence: payload.process_sequence || savedFlow.process_sequence,
         marking_type: payload.marking_type || 'Laser Marking',
         marking_text: payload.marking_text || null,
         unit_price: latestEst?.unit_price || 0,
@@ -527,6 +639,7 @@ module.exports = {
   uploadDrawing,
   approveDrawing,
   updateStatus,
+  saveProcessFlow,
   promoteInquiryCustomer,
   calculateEstimation,
   reviseQuotation,

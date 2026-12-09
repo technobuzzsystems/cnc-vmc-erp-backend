@@ -801,6 +801,7 @@ function fmtDateTime(val) {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
     hour12: true,
   });
 }
@@ -810,19 +811,19 @@ function getOpDurationSeconds(op) {
   if (op.status === 'IN_PROGRESS' && op.started_at) {
     return Math.max(0, Math.floor((Date.now() - new Date(op.started_at).getTime()) / 1000));
   }
+  if (op.started_at && op.ended_at) {
+    return Math.max(0, Math.floor((new Date(op.ended_at).getTime() - new Date(op.started_at).getTime()) / 1000));
+  }
   const mins = Number(op.run_time_mins || 0);
   if (mins > 0) {
     return Math.round(mins * 60);
-  }
-  if (op.started_at && op.ended_at) {
-    return Math.max(0, Math.floor((new Date(op.ended_at).getTime() - new Date(op.started_at).getTime()) / 1000));
   }
   return 0;
 }
 
 function fmtSimpleDuration(totalSeconds) {
   const sec = Math.max(0, Math.round(Number(totalSeconds) || 0));
-  if (sec === 0) return '0m';
+  if (sec === 0) return '0s';
   if (sec < 60) return `${sec}s`;
   const hrs = Math.floor(sec / 3600);
   const mins = Math.floor((sec % 3600) / 60);
@@ -861,6 +862,8 @@ function buildMachineTimeBreakdown(card) {
         runs: 0,
         reworkRuns: 0,
         seconds: 0,
+        startedAt: op.started_at || null,
+        endedAt: op.status === 'IN_PROGRESS' ? null : op.ended_at || null,
         status: op.status || 'COMPLETED',
         isRunning: op.status === 'IN_PROGRESS',
       });
@@ -869,13 +872,19 @@ function buildMachineTimeBreakdown(card) {
     g.runs += 1;
     if (op.is_rework) g.reworkRuns += 1;
     g.seconds += sec;
+    if (op.started_at && (!g.startedAt || new Date(op.started_at).getTime() < new Date(g.startedAt).getTime())) {
+      g.startedAt = op.started_at;
+    }
     if (op.status === 'IN_PROGRESS') {
       g.isRunning = true;
       g.status = 'IN PROGRESS';
+      g.endedAt = null;
+    } else if (!g.isRunning && op.ended_at && (!g.endedAt || new Date(op.ended_at).getTime() > new Date(g.endedAt).getTime())) {
+      g.endedAt = op.ended_at;
     }
   }
 
-  // Ensure required CNC / VMC stages appear clearly even if pending or only card totals exist
+  // Ensure required CNC / VMC stages appear clearly even if pending or only card timestamps exist
   const hasCncLog = logs.some((l) => l.stage === 'CNC_QC');
   if (!hasCncLog) {
     if (card.cnc_required === false) {
@@ -886,18 +895,27 @@ function buildMachineTimeBreakdown(card) {
         runs: 0,
         reworkRuns: 0,
         seconds: 0,
+        startedAt: null,
+        endedAt: null,
         status: 'SKIPPED',
         isRunning: false,
       });
     } else {
-      const fallbackSec = Math.round(Number(card.cnc_run_time_mins || 0) * 60);
+      const fallbackSec =
+        card.cnc_started_at && card.cnc_completed_at
+          ? Math.max(0, Math.floor((new Date(card.cnc_completed_at).getTime() - new Date(card.cnc_started_at).getTime()) / 1000))
+          : card.cnc_status === 'IN_PROGRESS' && card.cnc_started_at
+            ? Math.max(0, Math.floor((Date.now() - new Date(card.cnc_started_at).getTime()) / 1000))
+            : Math.round(Number(card.cnc_run_time_mins || 0) * 60);
       machineGroups.set('CNC_QC::FALLBACK', {
         stage: 'CNC_QC',
         stageLabel: 'CNC',
         machineName: card.cncMachine?.name || 'Not Assigned Yet',
-        runs: fallbackSec > 0 ? 1 : 0,
+        runs: fallbackSec > 0 || card.cnc_started_at ? 1 : 0,
         reworkRuns: 0,
         seconds: fallbackSec,
+        startedAt: card.cnc_started_at || null,
+        endedAt: card.cnc_completed_at || null,
         status: card.cnc_status || 'PENDING',
         isRunning: card.cnc_status === 'IN_PROGRESS',
       });
@@ -914,18 +932,27 @@ function buildMachineTimeBreakdown(card) {
         runs: 0,
         reworkRuns: 0,
         seconds: 0,
+        startedAt: null,
+        endedAt: null,
         status: 'SKIPPED',
         isRunning: false,
       });
     } else {
-      const fallbackSec = Math.round(Number(card.vmc_run_time_mins || 0) * 60);
+      const fallbackSec =
+        card.vmc_started_at && card.vmc_completed_at
+          ? Math.max(0, Math.floor((new Date(card.vmc_completed_at).getTime() - new Date(card.vmc_started_at).getTime()) / 1000))
+          : card.vmc_status === 'IN_PROGRESS' && card.vmc_started_at
+            ? Math.max(0, Math.floor((Date.now() - new Date(card.vmc_started_at).getTime()) / 1000))
+            : Math.round(Number(card.vmc_run_time_mins || 0) * 60);
       machineGroups.set('VMC_QC::FALLBACK', {
         stage: 'VMC_QC',
         stageLabel: 'VMC',
         machineName: card.vmcMachine?.name || 'Not Assigned Yet',
-        runs: fallbackSec > 0 ? 1 : 0,
+        runs: fallbackSec > 0 || card.vmc_started_at ? 1 : 0,
         reworkRuns: 0,
         seconds: fallbackSec,
+        startedAt: card.vmc_started_at || null,
+        endedAt: card.vmc_completed_at || null,
         status: card.vmc_status || 'PENDING',
         isRunning: card.vmc_status === 'IN_PROGRESS',
       });
@@ -974,7 +1001,7 @@ async function generateMachineTimeReportPdf(routeCardId) {
       {
         label: 'CNC EXECUTION TIME',
         value: card.cnc_required === false ? 'Not Used' : fmtSimpleDuration(breakdown.cncSeconds),
-        sub: card.cnc_required === false ? 'Stage Skipped' : `${(breakdown.cncSeconds / 60).toFixed(1)} mins`,
+        sub: card.cnc_required === false ? 'Stage Skipped' : `${(breakdown.cncSeconds / 60).toFixed(2)} mins`,
         bg: '#eef2ff',
         border: '#c7d2fe',
         accent: '#3730a3',
@@ -982,7 +1009,7 @@ async function generateMachineTimeReportPdf(routeCardId) {
       {
         label: 'VMC EXECUTION TIME',
         value: card.vmc_required === false ? 'Not Used' : fmtSimpleDuration(breakdown.vmcSeconds),
-        sub: card.vmc_required === false ? 'Stage Skipped' : `${(breakdown.vmcSeconds / 60).toFixed(1)} mins`,
+        sub: card.vmc_required === false ? 'Stage Skipped' : `${(breakdown.vmcSeconds / 60).toFixed(2)} mins`,
         bg: '#f5f3ff',
         border: '#ddd6fe',
         accent: '#5b21b6',
@@ -990,7 +1017,7 @@ async function generateMachineTimeReportPdf(routeCardId) {
       {
         label: 'TOTAL EXECUTION TIME',
         value: fmtSimpleDuration(breakdown.totalSeconds),
-        sub: `${(breakdown.totalSeconds / 60).toFixed(1)} mins total`,
+        sub: `${(breakdown.totalSeconds / 60).toFixed(2)} mins total`,
         bg: '#ecfdf5',
         border: '#a7f3d0',
         accent: '#065f46',
@@ -1008,28 +1035,30 @@ async function generateMachineTimeReportPdf(routeCardId) {
     });
     doc.y = boxY + 68;
 
-    // Machine-Wise Execution Summary Table
-    drawSectionTitle(doc, 'Machine-Wise Execution Time Summary');
+    // Machine-Wise Execution Summary Table (with real Start Time & End Time)
+    drawSectionTitle(doc, 'Machine-Wise Execution Time Summary (Real Start → End Time)');
     const summaryRows = breakdown.machines.map((m) => [
       m.stageLabel,
       m.machineName,
-      m.status,
-      m.runs > 0 ? `${m.runs}${m.reworkRuns > 0 ? ` (${m.reworkRuns} Rework)` : ''}` : '—',
-      m.status === 'SKIPPED' ? '—' : `${fmtSimpleDuration(m.seconds)}  (${(m.seconds / 60).toFixed(1)} min)`,
+      m.status === 'SKIPPED' ? '—' : fmtDateTime(m.startedAt),
+      m.status === 'SKIPPED' ? '—' : m.isRunning ? 'Running Now' : fmtDateTime(m.endedAt),
+      m.runs > 0 ? `${m.runs}` : '—',
+      m.status === 'SKIPPED' ? '—' : `${fmtSimpleDuration(m.seconds)} (${(m.seconds / 60).toFixed(2)}m)`,
     ]);
     summaryRows.push([
       'TOTAL',
       'All Machines Combined',
       '',
-      `${breakdown.logs.length} run(s)`,
-      `${fmtSimpleDuration(breakdown.totalSeconds)}  (${(breakdown.totalSeconds / 60).toFixed(1)} min)`,
+      '',
+      `${breakdown.logs.length}`,
+      `${fmtSimpleDuration(breakdown.totalSeconds)} (${(breakdown.totalSeconds / 60).toFixed(2)}m)`,
     ]);
 
     drawSimpleTable(
       doc,
-      ['Process', 'Machine Name', 'Status', 'Runs', 'Execution Time'],
+      ['Process', 'Machine Name', 'Start Time', 'End Time', 'Runs', 'Execution Time'],
       summaryRows,
-      [68, 175, 78, 74, 120]
+      [50, 125, 105, 105, 35, 95]
     );
 
     // Run-by-Run Detail Table (if runs exist)
@@ -1048,9 +1077,9 @@ async function generateMachineTimeReportPdf(routeCardId) {
       });
       drawSimpleTable(
         doc,
-        ['Stage / Run', 'Machine', 'Operator', 'Started At', 'Completed At', 'Time Taken'],
+        ['Stage / Run', 'Machine', 'Operator', 'Start Time', 'End Time', 'Execution Time'],
         runRows,
-        [72, 120, 68, 92, 92, 71]
+        [68, 110, 62, 102, 102, 71]
       );
     }
 
@@ -1073,23 +1102,25 @@ async function generateMachineTimeSummaryPdf(filters = {}, user = null) {
     grandVmcSec += b.vmcSeconds;
     grandTotalSec += b.totalSeconds;
 
-    const cncMachines = b.machines
-      .filter((m) => m.stage === 'CNC_QC' && m.status !== 'SKIPPED')
-      .map((m) => m.machineName)
-      .filter((n) => n && n !== 'Not Assigned Yet');
-    const vmcMachines = b.machines
-      .filter((m) => m.stage === 'VMC_QC' && m.status !== 'SKIPPED')
-      .map((m) => m.machineName)
-      .filter((n) => n && n !== 'Not Assigned Yet');
+    const cncList = b.machines.filter((m) => m.stage === 'CNC_QC' && m.status !== 'SKIPPED');
+    const vmcList = b.machines.filter((m) => m.stage === 'VMC_QC' && m.status !== 'SKIPPED');
 
-    const cncText =
-      card.cnc_required === false
-        ? 'Not Used'
-        : `${fmtSimpleDuration(b.cncSeconds)}${cncMachines.length ? `\n${cncMachines.join(', ')}` : ''}`;
-    const vmcText =
-      card.vmc_required === false
-        ? 'Not Used'
-        : `${fmtSimpleDuration(b.vmcSeconds)}${vmcMachines.length ? `\n${vmcMachines.join(', ')}` : ''}`;
+    const formatStageCell = (required, list, totalSec) => {
+      if (required === false) return 'Not Used';
+      const names = list.map((m) => m.machineName).filter((n) => n && n !== 'Not Assigned Yet');
+      const starts = list.map((m) => m.startedAt).filter(Boolean).map((d) => new Date(d).getTime()).filter((t) => !Number.isNaN(t));
+      const anyRunning = list.some((m) => m.isRunning);
+      const ends = list.map((m) => m.endedAt).filter(Boolean).map((d) => new Date(d).getTime()).filter((t) => !Number.isNaN(t));
+      const lines = [fmtSimpleDuration(totalSec)];
+      if (names.length) lines.push(names.join(', '));
+      if (starts.length) lines.push(`S: ${fmtDateTime(new Date(Math.min(...starts)))}`);
+      if (anyRunning) lines.push('E: Running Now');
+      else if (ends.length) lines.push(`E: ${fmtDateTime(new Date(Math.max(...ends)))}`);
+      return lines.join('\n');
+    };
+
+    const cncText = formatStageCell(card.cnc_required, cncList, b.cncSeconds);
+    const vmcText = formatStageCell(card.vmc_required, vmcList, b.vmcSeconds);
 
     return [
       card.route_card_no,

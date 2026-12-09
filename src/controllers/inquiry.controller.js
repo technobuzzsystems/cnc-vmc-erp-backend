@@ -69,12 +69,21 @@ exports.approveDrawing = async (req, res) => {
   }
 };
 
+exports.saveProcessFlow = async (req, res) => {
+  try {
+    const inquiry = await inquiryService.saveProcessFlow(req.params.id, req.body);
+    res.json({ message: 'Process flow saved successfully', inquiry });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ error: error.message });
+  }
+};
+
 exports.calculateEstimation = async (req, res) => {
   try {
     const result = await inquiryService.calculateEstimation(req.body);
     res.status(201).json(result);
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    res.status(error.statusCode || 400).json({ error: error.message });
   }
 };
 

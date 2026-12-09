@@ -52,6 +52,7 @@ router.get('/:id', authorize('inquiries.view', 'quotation.view'), inquiryControl
 router.post('/drawings', authorize('inquiries.create', 'quotation.create'), upload.single('file'), inquiryController.uploadDrawing);
 router.patch('/drawings/:id/approve', authorize('inquiries.approve', 'quotation.approve'), inquiryController.approveDrawing);
 
+router.patch('/:id/process-flow', authorize('inquiries.create', 'inquiries.edit', 'quotation.create', 'quotation.edit'), inquiryController.saveProcessFlow);
 router.post('/estimations', authorize('quotation.create', 'quotation.edit'), inquiryController.calculateEstimation);
 router.post('/:id/revise', authorize('quotation.edit', 'quotation.create'), inquiryController.reviseQuotation);
 router.post('/:id/convert-to-route-card', authorize('quotation.approve', 'route_cards.create'), inquiryController.convertToRouteCard);

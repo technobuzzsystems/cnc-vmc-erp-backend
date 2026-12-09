@@ -94,6 +94,11 @@ const Inquiry = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    process_flow: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      defaultValue: null,
+    },
   },
   {
     tableName: 'inquiries',

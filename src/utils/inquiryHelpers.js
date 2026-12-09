@@ -60,6 +60,7 @@ const INQUIRY_LIST_ATTRIBUTES = [
   'source',
   'status',
   'notes',
+  'process_flow',
   'created_at',
   'updated_at',
 ];
@@ -210,6 +211,7 @@ function formatInquiryListItem(inquiry) {
     source: plain.source,
     status: plain.status,
     notes: plain.notes,
+    process_flow: plain.process_flow || null,
     created_at: plain.created_at,
     updated_at: plain.updated_at,
     customer: plain.customer
