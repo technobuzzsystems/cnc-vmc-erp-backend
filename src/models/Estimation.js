@@ -141,6 +141,21 @@ const Estimation = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    currency: {
+      type: DataTypes.STRING(10),
+      allowNull: false,
+      defaultValue: 'INR',
+    },
+    exchange_rate: {
+      type: DataTypes.DECIMAL(12, 4),
+      allowNull: false,
+      defaultValue: 1,
+    },
+    cost_breakdown: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      defaultValue: null,
+    },
   },
   {
     tableName: 'estimations',

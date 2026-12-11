@@ -143,8 +143,19 @@ function drawFooter(doc, note = 'System Generated Document — CNC & VMC Manufac
     .text(note, 40, 785, { width: 515, align: 'center' });
 }
 
+function fmtCurrency(val, currency = 'INR') {
+  const n = Number(val || 0);
+  if (currency === 'USD') {
+    return `$ ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  if (currency === 'EUR') {
+    return `EUR ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  return fmtMoney(n);
+}
+
 // ---------------------------------------------------------------------------
-// 1. Stage 1: Quotation PDF
+// 1. Stage 1: Quotation PDF (Supports Single-Part & Multi-Part Assembly BOM + Multi-Currency)
 // ---------------------------------------------------------------------------
 async function generateQuotationPdf(inquiryId) {
   const inquiry = await Inquiry.findByPk(inquiryId, {
@@ -161,12 +172,24 @@ async function generateQuotationPdf(inquiryId) {
   }
 
   const latestEst = (inquiry.estimations || []).sort((a, b) => b.id - a.id)[0] || {};
+  const breakdown = latestEst.cost_breakdown || null;
+  const items = Array.isArray(breakdown?.items) ? breakdown.items : [];
+  const isAssembly = (breakdown?.quote_type || inquiry.quote_type) === 'ASSEMBLY' || items.length > 1;
+  const currency = breakdown?.currency || latestEst.currency || 'INR';
+  const exchangeRate = Number(breakdown?.exchange_rate || latestEst.exchange_rate || 1) || 1;
+  const isForeign = currency !== 'INR' && exchangeRate > 0;
   const customerName = inquiry.customer?.company_name || inquiry.company_name || inquiry.customer_name || 'Valued Customer';
+  const qty = Number(latestEst.quantity || inquiry.quantity || 1);
 
   const buffer = await buildPdfBuffer((doc) => {
-    drawHeader(doc, 'QUOTATION', `${inquiry.inquiry_code} (Rev ${inquiry.revision_no || 1})`, inquiry.created_at);
+    drawHeader(
+      doc,
+      isAssembly ? 'ASSEMBLY QUOTATION' : 'QUOTATION',
+      `${inquiry.inquiry_code} (Rev ${inquiry.revision_no || 1})`,
+      inquiry.created_at
+    );
 
-    drawSectionTitle(doc, 'Customer & Part Details');
+    drawSectionTitle(doc, isAssembly ? 'Customer & Assembly Details' : 'Customer & Part Details');
     drawKeyValueGrid(doc, [
       ['Customer', customerName],
       ['Contact', inquiry.customer?.contact_person || inquiry.customer_name || '—'],
@@ -174,32 +197,189 @@ async function generateQuotationPdf(inquiryId) {
       ['Email', inquiry.customer?.email || inquiry.email || '—'],
       ['GSTIN', inquiry.customer?.gst_number || inquiry.gst_number || '—'],
       ['Valid Until', fmtDate(inquiry.valid_until)],
-      ['Part Name', inquiry.part_name || '—'],
-      ['Part Number', inquiry.part_number || '—'],
-      ['Material Grade', inquiry.material_grade || '—'],
-      ['Quantity', `${latestEst.quantity || inquiry.quantity || 1} Nos`],
+      [isAssembly ? 'Assembly Name' : 'Part Name', inquiry.part_name || '—'],
+      [isAssembly ? 'Assembly / Drg No' : 'Part Number', inquiry.part_number || '—'],
+      ['Material / Type', isAssembly ? `${items.length || 1} Sub-Part(s) BOM` : inquiry.material_grade || '—'],
+      ['Quoted Quantity', `${qty} ${isAssembly ? 'Assembly(s)' : 'Nos'}`],
     ]);
 
-    drawSectionTitle(doc, 'Cost Breakdown & Quoted Price');
-    const costRows = [
-      ['Raw Material', `${latestEst.rm_weight_kg || 0} kg @ ${fmtMoney(latestEst.rm_rate_per_kg)}/kg`, fmtMoney(latestEst.material_cost)],
-      ['Heat Treatment (Optional)', 'In-House / Outsourced Thermal Process', fmtMoney(latestEst.heat_treatment_cost)],
-      ['Rusting (Optional)', 'Anti-Rust / De-Rusting / Pickling', fmtMoney(latestEst.rusting_cost || latestEst.roughing_cost)],
-      ['CNC Machining', `${latestEst.cnc_hours || 0} hrs @ ${fmtMoney(latestEst.cnc_rate)}/hr`, fmtMoney(latestEst.cnc_cost)],
-      ['VMC Machining', `${latestEst.vmc_hours || 0} hrs @ ${fmtMoney(latestEst.vmc_rate)}/hr`, fmtMoney(latestEst.vmc_cost)],
-      ['Surface Coating (Optional)', 'In-House / Outsourced Finishing', fmtMoney(latestEst.coating_cost)],
-      ['Part Marking & Traceability', 'Laser / QR / Serial Marking', fmtMoney(latestEst.marking_cost)],
-      ['Overheads', 'Shop-floor & Quality Overheads', fmtMoney(latestEst.overhead_cost)],
-    ];
-    drawSimpleTable(doc, ['Process / Cost Head', 'Basis / Details', 'Amount'], costRows, [180, 225, 110]);
+    // Show Process Routing Sequence if configured (including repeated passes e.g. CNC #1 -> HT -> CNC #2 -> VMC -> CNC #3)
+    const flowSteps = Array.isArray(inquiry.process_flow?.steps) ? inquiry.process_flow.steps : [];
+    if (flowSteps.length > 0) {
+      drawSectionTitle(doc, 'Manufacturing Process Routing Sequence');
+      const routeText = ['R.M. + QC', ...flowSteps.map((s, idx) => `${idx + 1}. ${s.label || s.stage}`), 'Final QC & Dispatch'].join('  ->  ');
+      doc.font('Helvetica-Bold').fontSize(8.5).fillColor('#1e293b').text(routeText, 45, doc.y, { width: 505 });
+      doc.moveDown(0.35);
+    }
+
+    if (isAssembly && items.length > 0) {
+      drawSectionTitle(doc, 'Assembly Bill of Materials (BOM) & Part-Wise Costing');
+      const bomRows = items.map((it, idx) => {
+        const procCost =
+          Number(it.cnc_cost || 0) +
+          Number(it.vmc_cost || 0) +
+          Number(it.heat_treatment_cost || 0) +
+          Number(it.rusting_cost || 0) +
+          Number(it.coating_cost || 0) +
+          Number(it.other_ops_cost || 0) +
+          Number(it.marking_cost || 0) +
+          Number(it.bought_out_cost || 0);
+        const ovhAndProfit =
+          Number(it.rm_addons_cost || 0) +
+          Number(it.rejection_cost || 0) +
+          Number(it.fg_transport_cost || 0) +
+          Number(it.packing_cost || 0) +
+          Number(it.profit_cost || 0);
+        const unitInr = Number(it.item_unit_rate_inr || 0);
+        const lineInr = Number(it.line_total_inr || 0);
+        return [
+          `${idx + 1}`,
+          `${it.part_name || 'Sub-Part'}${it.drawing_no || it.part_number ? `\n(${it.drawing_no || it.part_number})` : ''}`,
+          `${it.material_grade || '—'}${it.size_text ? `\n${it.size_text}` : ''}`,
+          `${it.qty_per_assembly || 1}`,
+          fmtMoney(it.net_rm_cost || 0),
+          fmtMoney(procCost + ovhAndProfit),
+          isForeign ? `${fmtCurrency(unitInr / exchangeRate, currency)}\n(${fmtMoney(unitInr)})` : fmtMoney(unitInr),
+          isForeign ? `${fmtCurrency(lineInr / exchangeRate, currency)}\n(${fmtMoney(lineInr)})` : fmtMoney(lineInr),
+        ];
+      });
+      drawSimpleTable(
+        doc,
+        ['#', 'Sub-Part / Drawing', 'Material / Size', 'Qty', 'Net RM', 'Ops + Ovh', 'Rate / Pc', 'Line Total'],
+        bomRows,
+        [22, 118, 80, 28, 62, 67, 68, 70]
+      );
+    } else if (items.length === 1) {
+      const it = items[0];
+      const ovh = breakdown?.overheads || {};
+      drawSectionTitle(doc, 'Cost Breakdown & Process Summary (Per Piece)');
+      const costRows = [];
+      const rmBasis =
+        it.rm_mode === 'DIRECT'
+          ? 'Direct Raw Material Entry'
+          : `${it.raw_weight_kg || 0} kg @ ${fmtMoney(it.rm_rate_per_kg)}/kg${Number(it.scrap_weight_kg || 0) > 0 ? ` - Scrap ${it.scrap_weight_kg} kg @ ${fmtMoney(it.scrap_rate_per_kg)}` : ''}`;
+      costRows.push(['Raw Material (Net)', rmBasis, fmtMoney(it.net_rm_cost || 0)]);
+      if (Number(it.rm_addons_cost || 0) > 0) {
+        costRows.push([
+          'RM Overheads (Trans/Test/Cut)',
+          `Trans ${ovh.rm_transport_pct || 0}% + Test ${ovh.rm_testing_pct || 0}% + Conv ${ovh.rm_conversion_pct || 0}% + Cut ${ovh.rm_cutting_pct || 0}%`,
+          fmtMoney(it.rm_addons_cost),
+        ]);
+      }
+
+      if (Array.isArray(it.step_costs) && it.step_costs.length > 0) {
+        for (const sc of it.step_costs) {
+          const basis =
+            sc.stage === 'CNC_QC' || sc.stage === 'VMC_QC'
+              ? sc.calc_mode === 'DIRECT'
+                ? 'Direct Estimate'
+                : `${sc.mins || 0} mins @ ${fmtMoney(sc.rate_per_min)}/min`
+              : sc.stage === 'HEAT_TREATMENT'
+                ? sc.calc_mode === 'WEIGHT'
+                  ? `${it.raw_weight_kg || 0} kg @ ${fmtMoney(sc.weight_rate_per_kg)}/kg`
+                  : 'Direct Estimate'
+                : 'Selected Process Step';
+          costRows.push([`Step ${sc.step_no}: ${sc.label}`, basis, fmtMoney(sc.cost || 0)]);
+        }
+      } else {
+        if (Number(it.heat_treatment_cost || 0) > 0) {
+          costRows.push([
+            'Heat Treatment',
+            it.ht_mode === 'WEIGHT' ? `${it.raw_weight_kg || 0} kg @ ${fmtMoney(it.ht_rate_per_kg)}/kg` : 'Direct Estimate',
+            fmtMoney(it.heat_treatment_cost),
+          ]);
+        }
+        if (Number(it.rusting_cost || 0) > 0) {
+          costRows.push(['Rusting / Surface Prep', 'Selected Process', fmtMoney(it.rusting_cost)]);
+        }
+        if (Number(it.cnc_cost || 0) > 0) {
+          costRows.push([
+            'CNC Machining',
+            it.cnc_mode === 'DIRECT' ? 'Direct Estimate' : `${it.cnc_mins || 0} mins @ ${fmtMoney(it.cnc_rate_per_min)}/min`,
+            fmtMoney(it.cnc_cost),
+          ]);
+        }
+        if (Number(it.vmc_cost || 0) > 0) {
+          costRows.push([
+            'VMC Machining',
+            it.vmc_mode === 'DIRECT' ? 'Direct Estimate' : `${it.vmc_mins || 0} mins @ ${fmtMoney(it.vmc_rate_per_min)}/min`,
+            fmtMoney(it.vmc_cost),
+          ]);
+        }
+        if (Number(it.coating_cost || 0) > 0) {
+          costRows.push(['Surface Coating / Plating', 'Selected Process', fmtMoney(it.coating_cost)]);
+        }
+      }
+      if (Number(it.other_ops_cost || 0) > 0) {
+        costRows.push([it.other_ops_label || 'Other Machining / Special Ops', 'Milling / Grinding / Drilling / Special', fmtMoney(it.other_ops_cost)]);
+      }
+      if (Number(it.marking_cost || 0) > 0) {
+        costRows.push(['Part Marking & Traceability', 'Laser / QR / Serial Marking', fmtMoney(it.marking_cost)]);
+      }
+      const totalOvh = Number(it.rejection_cost || 0) + Number(it.fg_transport_cost || 0) + Number(it.packing_cost || 0);
+      if (totalOvh > 0) {
+        costRows.push([
+          'Overheads (Rej / FG Trans / Pack)',
+          `Rej ${ovh.rejection_pct || 0}% + FG Trans ${ovh.fg_transport_pct || 0}% + Pack ${ovh.packing_pct || 0}%`,
+          fmtMoney(totalOvh),
+        ]);
+      }
+      if (Number(it.bought_out_cost || 0) > 0) {
+        costRows.push(['Bought-Out Items', 'Standard hardware / springs / seals', fmtMoney(it.bought_out_cost)]);
+      }
+      drawSimpleTable(doc, ['Process / Cost Head', 'Basis / Details', 'Per Pc (INR)'], costRows, [180, 225, 110]);
+    } else {
+      // Legacy fallback for older quotations without cost_breakdown
+      drawSectionTitle(doc, 'Cost Breakdown & Quoted Price');
+      const costRows = [
+        ['Raw Material', `${latestEst.rm_weight_kg || 0} kg @ ${fmtMoney(latestEst.rm_rate_per_kg)}/kg`, fmtMoney(latestEst.material_cost)],
+      ];
+      if (Number(latestEst.heat_treatment_cost || 0) > 0) {
+        costRows.push(['Heat Treatment', 'In-House / Outsourced Thermal Process', fmtMoney(latestEst.heat_treatment_cost)]);
+      }
+      if (Number(latestEst.rusting_cost || latestEst.roughing_cost || 0) > 0) {
+        costRows.push(['Rusting', 'Anti-Rust / De-Rusting / Pickling', fmtMoney(latestEst.rusting_cost || latestEst.roughing_cost)]);
+      }
+      if (Number(latestEst.cnc_cost || 0) > 0) {
+        costRows.push(['CNC Machining', `${latestEst.cnc_hours || 0} hrs @ ${fmtMoney(latestEst.cnc_rate)}/hr`, fmtMoney(latestEst.cnc_cost)]);
+      }
+      if (Number(latestEst.vmc_cost || 0) > 0) {
+        costRows.push(['VMC Machining', `${latestEst.vmc_hours || 0} hrs @ ${fmtMoney(latestEst.vmc_rate)}/hr`, fmtMoney(latestEst.vmc_cost)]);
+      }
+      if (Number(latestEst.coating_cost || 0) > 0) {
+        costRows.push(['Surface Coating', 'In-House / Outsourced Finishing', fmtMoney(latestEst.coating_cost)]);
+      }
+      if (Number(latestEst.marking_cost || 0) > 0) {
+        costRows.push(['Part Marking & Traceability', 'Laser / QR / Serial Marking', fmtMoney(latestEst.marking_cost)]);
+      }
+      if (Number(latestEst.overhead_cost || 0) > 0) {
+        costRows.push(['Overheads', 'Shop-floor & Quality Overheads', fmtMoney(latestEst.overhead_cost)]);
+      }
+      drawSimpleTable(doc, ['Process / Cost Head', 'Basis / Details', 'Amount'], costRows, [180, 225, 110]);
+    }
 
     drawSectionTitle(doc, 'Commercial Summary');
-    drawKeyValueGrid(doc, [
-      ['Total Estimated Cost', fmtMoney(latestEst.total_estimated_cost)],
-      ['Unit Price (Excl. GST)', fmtMoney(latestEst.unit_price)],
-      ['Quoted Total (Excl. GST)', fmtMoney(latestEst.quoted_price)],
-      ['Status', inquiry.status],
-    ]);
+    const summaryPairs = [
+      [isAssembly ? 'Per Assembly Price (INR)' : 'Unit Price (INR, Excl. GST)', fmtMoney(latestEst.unit_price)],
+      ['Quoted Total (INR, Excl. GST)', fmtMoney(latestEst.quoted_price)],
+    ];
+    if (isForeign) {
+      summaryPairs.push(
+        [
+          isAssembly ? `Per Assembly (${currency})` : `Unit Price (${currency})`,
+          `${fmtCurrency(Number(latestEst.unit_price || 0) / exchangeRate, currency)} (@ Rs.${exchangeRate})`,
+        ],
+        [
+          `Quoted Total (${currency})`,
+          fmtCurrency(Number(latestEst.quoted_price || 0) / exchangeRate, currency),
+        ]
+      );
+    }
+    summaryPairs.push(
+      ['Quantity', `${qty} ${isAssembly ? 'Assembly(s)' : 'Nos'}`],
+      ['Status', inquiry.status]
+    );
+    drawKeyValueGrid(doc, summaryPairs);
 
     if (inquiry.notes) {
       drawSectionTitle(doc, 'Notes & Terms');

@@ -99,6 +99,11 @@ const Inquiry = sequelize.define(
       allowNull: true,
       defaultValue: null,
     },
+    quote_type: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: 'SINGLE_PART',
+    },
   },
   {
     tableName: 'inquiries',

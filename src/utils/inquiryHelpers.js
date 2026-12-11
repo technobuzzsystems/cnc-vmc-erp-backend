@@ -61,6 +61,7 @@ const INQUIRY_LIST_ATTRIBUTES = [
   'status',
   'notes',
   'process_flow',
+  'quote_type',
   'created_at',
   'updated_at',
 ];
@@ -119,6 +120,9 @@ const ESTIMATION_LIST_ATTRIBUTES = [
   'quoted_price',
   'unit_price',
   'remarks',
+  'currency',
+  'exchange_rate',
+  'cost_breakdown',
   'created_at',
 ];
 
@@ -154,6 +158,9 @@ function formatEstimationResponse(est) {
     quoted_price: parseFloat(plain.quoted_price || 0),
     unit_price: parseFloat(plain.unit_price || 0),
     remarks: plain.remarks || null,
+    currency: plain.currency || 'INR',
+    exchange_rate: parseFloat(plain.exchange_rate || 1),
+    cost_breakdown: plain.cost_breakdown || null,
     created_at: plain.created_at || plain.createdAt,
   };
 }
@@ -212,6 +219,7 @@ function formatInquiryListItem(inquiry) {
     status: plain.status,
     notes: plain.notes,
     process_flow: plain.process_flow || null,
+    quote_type: plain.quote_type || 'SINGLE_PART',
     created_at: plain.created_at,
     updated_at: plain.updated_at,
     customer: plain.customer
