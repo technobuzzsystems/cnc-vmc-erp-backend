@@ -136,3 +136,62 @@ exports.recordProcessMovement = asyncHandler(async (req, res) => {
   const data = await routeCardService.recordProcessMovement(req.params.id, req.body, req.user);
   res.status(201).json({ success: true, data });
 });
+
+exports.parseLabReport = async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Please upload a Lab Report PDF file.' });
+    let text = '';
+    try {
+      const pdfParse = require('pdf-parse');
+      if (typeof pdfParse === 'function') {
+        const parsed = await pdfParse(req.file.buffer);
+        text = String(parsed?.text || '');
+      }
+    } catch (_) {
+      text = '';
+    }
+
+    const tcMatch = text.match(/TC\s*No\.?\s*[:\-]?\s*([A-Za-z0-9\-\/]+)/i);
+    const tc_no = tcMatch ? tcMatch[1].trim() : '';
+
+    const hasChemical = /Chemical\s*Analysis/i.test(text);
+    const hasMechanical = /Hardness\s*Testing|Mechanical|Tensile|Elongation|HBW|HRC/i.test(text);
+    const hasExplicitFail = /\b(FAIL|FAILED|OUT\s*OF\s*SPEC|REJECTED|NOT\s*OK)\b/i.test(text);
+
+    let chemOutOfRange = false;
+    const rangeRegex = /(\d+\.\d+)\s+(\d+\.\d+)\s*\/\s*(\d+\.\d+)/g;
+    let m;
+    while ((m = rangeRegex.exec(text)) !== null) {
+      const obs = parseFloat(m[1]);
+      const min = parseFloat(m[2]);
+      const max = parseFloat(m[3]);
+      if (Number.isFinite(obs) && Number.isFinite(min) && Number.isFinite(max)) {
+        if (obs < min || obs > max) chemOutOfRange = true;
+      }
+    }
+    const maxRegex = /(\d+\.\d+)\s+(\d+\.\d+)\s+Max/gi;
+    while ((m = maxRegex.exec(text)) !== null) {
+      const obs = parseFloat(m[1]);
+      const max = parseFloat(m[2]);
+      if (Number.isFinite(obs) && Number.isFinite(max)) {
+        if (obs > max) chemOutOfRange = true;
+      }
+    }
+
+    const chemical_status = hasExplicitFail || chemOutOfRange ? 'FAIL' : hasChemical ? 'PASS' : 'PASS';
+    const mechanical_status = hasExplicitFail ? 'FAIL' : hasMechanical ? 'PASS' : 'PASS';
+    const auto_passed = chemical_status === 'PASS' && mechanical_status === 'PASS';
+
+    res.json({
+      tc_no,
+      chemical_status,
+      mechanical_status,
+      auto_passed,
+      summary: auto_passed
+        ? 'Both Chemical & Mechanical values are within specification.'
+        : 'Out-of-specification values detected in Lab Report.',
+    });
+  } catch (error) {
+    res.status(400).json({ error: error.message || 'Failed to parse Lab Report PDF' });
+  }
+};

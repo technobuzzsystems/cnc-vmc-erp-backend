@@ -152,3 +152,12 @@ exports.sendQuotationEmail = async (req, res) => {
     res.status(400).json({ error: error.message });
   }
 };
+
+exports.updateEstimationAmount = async (req, res) => {
+  try {
+    const inquiry = await inquiryService.updateEstimationAmount(req.params.id, req.body);
+    res.json({ message: 'Quotation amount updated', inquiry });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ error: error.message });
+  }
+};

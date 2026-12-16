@@ -82,4 +82,13 @@ router.post(
   controller.performStageAction
 );
 
+const labUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+router.post(
+  '/:id/parse-lab-report',
+  authorize('workflow.rm_qc.manage', 'route_cards.edit'),
+  labUpload.single('file'),
+  controller.parseLabReport
+);
+
 module.exports = router;

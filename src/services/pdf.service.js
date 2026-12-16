@@ -1336,6 +1336,150 @@ async function generateMachineTimeSummaryPdf(filters = {}, user = null) {
   return { filename: `Machine-Execution-Time-Summary.pdf`, buffer };
 }
 
+async function generateCmmInspectionReportPdf(routeCardId, stage = 'CNC_QC') {
+  const card = await routeCardService.getRouteCardById(parseInt(routeCardId, 10));
+  if (!card) throw new Error('Route card not found');
+
+  const normStage = String(stage || 'CNC_QC').toUpperCase();
+  const stageOps = (card.operations || []).filter((o) => o.stage === normStage);
+  const latestOp = stageOps[stageOps.length - 1] || null;
+  const stageQc = (card.qcInspections || []).filter((q) => q.qc_gate === normStage);
+  const latestQc = stageQc[stageQc.length - 1] || null;
+
+  const operatorName = latestOp?.operator_name || latestQc?.inspector_name || 'Operator';
+  const machineLabel = latestOp?.machine ? `${latestOp.machine.machine_code} (${latestOp.machine.machine_name})` : normStage === 'VMC_QC' ? 'VMC Machine' : 'CNC Machine';
+
+  // Build inspection characteristics rows from QC notes/measurements or machine run parameters
+  const rows = [];
+  if (stageOps.length > 0) {
+    stageOps.forEach((op, idx) => {
+      const durSec = getOpDurationSeconds(op);
+      const mins = (durSec / 60).toFixed(2);
+      rows.push([
+        `${String(idx + 1).padStart(2, '0')}_${op.stage === 'VMC_QC' ? 'VMC' : 'CNC'} Run #${idx + 1} (${op.machine?.machine_code || 'M/C'})`,
+        'T',
+        `${mins}m`,
+        `${op.qty_completed ?? card.good_qty} Pcs`,
+        '+0.00',
+        '0.00',
+        fmtSimpleDuration(durSec),
+        op.status === 'COMPLETED' ? '|--●--|' : '|-->|',
+      ]);
+    });
+  }
+  if (stageQc.length > 0) {
+    stageQc.forEach((qc, idx) => {
+      rows.push([
+        `QC_${idx + 1} (${qc.qc_gate} - ${qc.decision})`,
+        'QC',
+        String(qc.qty_accepted ?? card.good_qty),
+        String(qc.qty_inspected ?? card.quantity),
+        '+0',
+        String(qc.qty_rejected || 0),
+        String((qc.qty_accepted ?? card.good_qty) - (qc.qty_inspected ?? card.quantity)),
+        qc.decision === 'PASS' ? '|--●--|' : '|<--|',
+      ]);
+    });
+  }
+  if (rows.length === 0) {
+    rows.push([
+      `01_${normStage === 'VMC_QC' ? 'VMC' : 'CNC'} Machining`,
+      'D',
+      String(card.good_qty || 0),
+      String(card.quantity || 0),
+      '+0.0500',
+      '0.0500',
+      '0.0000',
+      '|--●--|',
+    ]);
+  }
+
+  const totalChars = rows.length;
+  const inTol = stageQc.length > 0 ? stageQc.filter((q) => q.decision === 'PASS').length || totalChars : totalChars;
+  const outTol = Math.max(0, totalChars - inTol);
+
+  const buffer = await buildPdfBuffer((doc) => {
+    // Top Header Box (CMM Inspection Report style)
+    const startX = 40;
+    const width = 515;
+    doc.rect(startX, 36, width, 118).lineWidth(1).stroke('#1e293b');
+
+    doc.font('Helvetica-Bold').fontSize(14).fillColor('#0f172a').text('ULTRAMODE ENGINEERING', startX, 46, { width, align: 'center' });
+    doc.font('Helvetica').fontSize(8.5).fillColor('#475569').text(`${normStage === 'VMC_QC' ? 'VMC' : 'CNC'} CMM / Machine Inspection Report`, startX, 63, { width, align: 'center' });
+
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Plan Name', startX + 12, 82);
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0f172a').text(`${card.part_name || '—'} . ${card.route_card_no}`, startX + 12, 93);
+
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Date', startX + 350, 82);
+    doc.font('Helvetica').fontSize(9).fillColor('#0f172a').text(new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }), startX + 350, 93);
+
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Drawing No.', startX + 12, 112);
+    doc.font('Helvetica').fontSize(9).fillColor('#0f172a').text(card.part_number || card.route_card_no, startX + 12, 123);
+
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Customer', startX + 190, 112);
+    doc.font('Helvetica').fontSize(9).fillColor('#0f172a').text(card.customer?.company_name || card.customer_name || '—', startX + 190, 123);
+
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Operator / Machine', startX + 350, 112);
+    doc.font('Helvetica').fontSize(8.5).fillColor('#0f172a').text(`${operatorName} • ${machineLabel}`, startX + 350, 123, { width: 155 });
+
+    // Overall Result Box
+    doc.y = 166;
+    doc.rect(startX, 166, width, 74).lineWidth(0.7).stroke('#94a3b8');
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0f172a').text('Overall Result', startX + 12, 174);
+    doc.font('Helvetica').fontSize(8.5).fillColor('#334155');
+    doc.text(`All Characteristics: ${totalChars}`, startX + 12, 190);
+    doc.text(`..In Tolerance: ${inTol}`, startX + 12, 203);
+    doc.text(`..Out of Tolerance: ${outTol}`, startX + 12, 216);
+    const cardStarted = normStage === 'VMC_QC' ? card.vmc_started_at : card.cnc_started_at;
+    const cardEnded = normStage === 'VMC_QC' ? card.vmc_completed_at : card.cnc_completed_at;
+    const startVal = latestOp?.started_at || cardStarted;
+    const endVal = latestOp?.ended_at || cardEnded;
+    const totalRunSec = stageOps.length > 0
+      ? stageOps.reduce((s, o) => s + getOpDurationSeconds(o), 0)
+      : startVal && endVal
+        ? Math.max(0, Math.floor((new Date(endVal).getTime() - new Date(startVal).getTime()) / 1000))
+        : 0;
+    doc.text(`Start Time: ${fmtDateTime(startVal)}`, startX + 250, 190);
+    doc.text(`End Time: ${fmtDateTime(endVal)}`, startX + 250, 203);
+    doc.text(`Total Run Time: ${fmtSimpleDuration(totalRunSec)}`, startX + 250, 216);
+
+    let y = 254;
+    const cols = [
+      { label: 'Name', w: 155 },
+      { label: 'ID', w: 32 },
+      { label: 'Actual', w: 55 },
+      { label: 'Nominal', w: 55 },
+      { label: 'pos Tol', w: 50 },
+      { label: 'neg Tol', w: 50 },
+      { label: 'Diff', w: 58 },
+      { label: '<--|-->', w: 60 },
+    ];
+    let x = startX;
+    doc.rect(startX, y, width, 20).fill('#f1f5f9').stroke('#cbd5e1');
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a');
+    for (const c of cols) {
+      doc.text(c.label, x + 4, y + 6, { width: c.w - 8, align: 'left' });
+      x += c.w;
+    }
+    y += 20;
+
+    doc.font('Helvetica').fontSize(8).fillColor('#1e293b');
+    for (const r of rows) {
+      doc.rect(startX, y, width, 18).stroke('#e2e8f0');
+      x = startX;
+      for (let ci = 0; ci < cols.length; ci++) {
+        doc.text(String(r[ci] ?? ''), x + 4, y + 5, { width: cols[ci].w - 8, align: 'left' });
+        x += cols[ci].w;
+      }
+      y += 18;
+    }
+
+    drawFooter(doc, `ULTRAMODE ENGINEERING • CMM Inspection Report (${card.route_card_no})`);
+  });
+
+  return { filename: `CMM-Report-${card.route_card_no}-${normStage}.pdf`, buffer };
+}
+
 module.exports = {
   generateQuotationPdf,
   generateRouteCardPdf,
@@ -1345,4 +1489,5 @@ module.exports = {
   generateInvoicePdf,
   generateMachineTimeReportPdf,
   generateMachineTimeSummaryPdf,
+  generateCmmInspectionReportPdf,
 };

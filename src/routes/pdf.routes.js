@@ -13,5 +13,6 @@ router.get('/dispatch/:id', authorize('route_cards.view', 'workflow.dispatch.man
 router.get('/invoice/:invoiceId', authorize('invoice.view', 'route_cards.print'), pdfController.invoicePdf);
 router.get('/machine-time-summary', authorize('route_cards.view', 'route_cards.print', 'reports.view'), pdfController.machineTimeSummaryPdf);
 router.get('/machine-time-report/:id', authorize('route_cards.view', 'route_cards.print', 'reports.view'), pdfController.machineTimeReportPdf);
+router.get('/cmm-report/:id', authorize('route_cards.view', 'route_cards.print', 'reports.view'), pdfController.cmmReportPdf);
 
 module.exports = router;

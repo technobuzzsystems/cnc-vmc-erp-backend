@@ -283,6 +283,16 @@ async function updateStatus(id, { status, notes }) {
 }
 
 const DEFAULT_PROCESS_SEQUENCE = ['HEAT_TREATMENT', 'RUSTING', 'CNC_QC', 'VMC_QC', 'COATING'];
+const COMPULSORY_VENDOR_STAGES = ['LASER_CUTTING', 'WATERJET_CUTTING', 'PROFILE_CUTTING'];
+const ALLOWED_PROCESS_STAGES = [
+  ...DEFAULT_PROCESS_SEQUENCE,
+  'ROUGHING',
+  'MILLING',
+  'LASER_CUTTING',
+  'WATERJET_CUTTING',
+  'PROFILE_CUTTING',
+  'CUSTOM',
+];
 
 const STAGE_DEFAULT_NAMES = {
   HEAT_TREATMENT: 'Heat Treatment',
@@ -290,6 +300,12 @@ const STAGE_DEFAULT_NAMES = {
   CNC_QC: 'CNC',
   VMC_QC: 'VMC',
   COATING: 'Coating',
+  ROUGHING: 'Roughing',
+  MILLING: 'Milling',
+  LASER_CUTTING: 'Laser Cutting',
+  WATERJET_CUTTING: 'Waterjet Cutting',
+  PROFILE_CUTTING: 'Profile Cutting',
+  CUSTOM: 'Custom Process',
 };
 
 function normalizeProcessSequence(seq) {
@@ -306,15 +322,16 @@ function normalizeProcessSteps(rawSteps, payload = {}) {
     for (let i = 0; i < rawSteps.length; i++) {
       const s = rawSteps[i] || {};
       const stage = String(s.stage || '').toUpperCase();
-      if (!DEFAULT_PROCESS_SEQUENCE.includes(stage)) continue;
+      if (!ALLOWED_PROCESS_STAGES.includes(stage)) continue;
       counts[stage] = (counts[stage] || 0) + 1;
       const defaultLabel = `${STAGE_DEFAULT_NAMES[stage]} #${counts[stage]}`;
-      const mode =
-        stage === 'COATING'
+      const mode = COMPULSORY_VENDOR_STAGES.includes(stage)
+        ? 'VENDOR'
+        : stage === 'COATING'
           ? s.mode === 'IN_HOUSE'
             ? 'IN_HOUSE'
             : 'VENDOR'
-          : stage === 'HEAT_TREATMENT' || stage === 'RUSTING'
+          : ['HEAT_TREATMENT', 'RUSTING', 'ROUGHING', 'MILLING', 'CUSTOM'].includes(stage)
             ? s.mode === 'VENDOR'
               ? 'VENDOR'
               : 'IN_HOUSE'
@@ -325,6 +342,9 @@ function normalizeProcessSteps(rawSteps, payload = {}) {
           : stage === 'COATING'
             ? String(s.sub_type || 'Black Oxide').trim()
             : null;
+      const pricingBasis = ['HOURLY', 'AREA_MM', 'DIRECT'].includes(String(s.pricing_basis || '').toUpperCase())
+        ? String(s.pricing_basis).toUpperCase()
+        : 'DIRECT';
       normalized.push({
         step_no: normalized.length + 1,
         uid: String(s.uid || `step_${normalized.length + 1}_${stage.toLowerCase()}`),
@@ -332,6 +352,7 @@ function normalizeProcessSteps(rawSteps, payload = {}) {
         label: String(s.label || '').trim() || defaultLabel,
         mode,
         sub_type: subType,
+        pricing_basis: pricingBasis,
         vendor_id: mode === 'VENDOR' && s.vendor_id ? Number(s.vendor_id) : null,
         department: mode === 'IN_HOUSE' && s.department ? String(s.department).trim() : null,
       });
@@ -606,6 +627,23 @@ async function calculateEstimation(data) {
             direct_cost = Math.max(0, Number(input.direct_cost || 0));
             cost = roundMoney(direct_cost);
             coating_cost = roundMoney(coating_cost + cost);
+          } else {
+            // ROUGHING, MILLING, LASER_CUTTING, WATERJET_CUTTING, PROFILE_CUTTING, CUSTOM
+            calcMode = ['HOURLY', 'AREA_MM', 'DIRECT'].includes(String(input.calc_mode || '').toUpperCase())
+              ? String(input.calc_mode).toUpperCase()
+              : 'DIRECT';
+            const hours = Math.max(0, Number(input.hours || 0));
+            const rate_per_hour = Math.max(0, Number(input.rate_per_hour || 0));
+            const area_mm = Math.max(0, Number(input.area_mm || 0));
+            const rate_per_mm = Math.max(0, Number(input.rate_per_mm || 0));
+            direct_cost = Math.max(0, Number(input.direct_cost || 0));
+            if (calcMode === 'HOURLY') {
+              cost = roundMoney(hours * rate_per_hour);
+            } else if (calcMode === 'AREA_MM') {
+              cost = roundMoney(area_mm * rate_per_mm);
+            } else {
+              cost = roundMoney(direct_cost);
+            }
           }
 
           return {
@@ -616,6 +654,10 @@ async function calculateEstimation(data) {
             calc_mode: calcMode,
             mins,
             rate_per_min,
+            hours: Math.max(0, Number(input.hours || 0)),
+            rate_per_hour: Math.max(0, Number(input.rate_per_hour || 0)),
+            area_mm: Math.max(0, Number(input.area_mm || 0)),
+            rate_per_mm: Math.max(0, Number(input.rate_per_mm || 0)),
             weight_rate_per_kg,
             direct_cost,
             cost,
@@ -1071,6 +1113,32 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
   });
 }
 
+async function updateEstimationAmount(inquiryId, { quoted_price }) {
+  const parsedId = parseInt(inquiryId, 10);
+  if (Number.isNaN(parsedId)) throw new Error('Invalid inquiry ID');
+  const price = Number(quoted_price);
+  if (!Number.isFinite(price) || price < 0) throw new Error('Valid quoted price is required');
+
+  const estimation = await Estimation.findOne({
+    where: { inquiry_id: parsedId },
+    order: [['id', 'DESC']],
+  });
+  if (!estimation) throw new Error('No estimation found for this quotation');
+
+  const qty = Math.max(1, Number(estimation.quantity || 1));
+  const newQuoted = roundMoney(price);
+  const newUnit = roundMoney(newQuoted / qty);
+  const bd = estimation.cost_breakdown ? { ...estimation.cost_breakdown, manual_quoted_price: newQuoted } : null;
+
+  await estimation.update({
+    quoted_price: newQuoted,
+    unit_price: newUnit,
+    ...(bd ? { cost_breakdown: bd } : {}),
+  });
+
+  return getById(parsedId);
+}
+
 module.exports = {
   list,
   getById,
@@ -1081,6 +1149,7 @@ module.exports = {
   saveProcessFlow,
   promoteInquiryCustomer,
   calculateEstimation,
+  updateEstimationAmount,
   reviseQuotation,
   convertQuoteToRouteCard,
 };

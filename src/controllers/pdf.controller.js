@@ -47,3 +47,8 @@ exports.machineTimeSummaryPdf = asyncHandler(async (req, res) => {
   const result = await pdfService.generateMachineTimeSummaryPdf(req.query, req.user);
   sendPdf(res, result);
 });
+
+exports.cmmReportPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateCmmInspectionReportPdf(req.params.id, req.query.stage || 'CNC_QC');
+  sendPdf(res, result);
+});
