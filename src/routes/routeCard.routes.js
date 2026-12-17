@@ -91,4 +91,11 @@ router.post(
   controller.parseLabReport
 );
 
+router.post(
+  '/:id/parse-cmm-report',
+  authorize('workflow.final_qc.manage', 'route_cards.edit'),
+  labUpload.single('file'),
+  controller.parseCmmReport
+);
+
 module.exports = router;

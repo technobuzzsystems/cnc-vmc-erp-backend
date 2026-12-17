@@ -52,3 +52,13 @@ exports.cmmReportPdf = asyncHandler(async (req, res) => {
   const result = await pdfService.generateCmmInspectionReportPdf(req.params.id, req.query.stage || 'CNC_QC');
   sendPdf(res, result);
 });
+
+exports.pdirPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generatePdirReportPdf(req.params.id);
+  sendPdf(res, result);
+});
+
+exports.orderConfirmationPdf = asyncHandler(async (req, res) => {
+  const result = await pdfService.generateOrderConfirmationPdf(req.params.id);
+  sendPdf(res, result);
+});

@@ -1346,138 +1346,404 @@ async function generateCmmInspectionReportPdf(routeCardId, stage = 'CNC_QC') {
   const stageQc = (card.qcInspections || []).filter((q) => q.qc_gate === normStage);
   const latestQc = stageQc[stageQc.length - 1] || null;
 
-  const operatorName = latestOp?.operator_name || latestQc?.inspector_name || 'Operator';
-  const machineLabel = latestOp?.machine ? `${latestOp.machine.machine_code} (${latestOp.machine.machine_name})` : normStage === 'VMC_QC' ? 'VMC Machine' : 'CNC Machine';
-
-  // Build inspection characteristics rows from QC notes/measurements or machine run parameters
-  const rows = [];
-  if (stageOps.length > 0) {
-    stageOps.forEach((op, idx) => {
-      const durSec = getOpDurationSeconds(op);
-      const mins = (durSec / 60).toFixed(2);
-      rows.push([
-        `${String(idx + 1).padStart(2, '0')}_${op.stage === 'VMC_QC' ? 'VMC' : 'CNC'} Run #${idx + 1} (${op.machine?.machine_code || 'M/C'})`,
-        'T',
-        `${mins}m`,
-        `${op.qty_completed ?? card.good_qty} Pcs`,
-        '+0.00',
-        '0.00',
-        fmtSimpleDuration(durSec),
-        op.status === 'COMPLETED' ? '|--●--|' : '|-->|',
-      ]);
-    });
-  }
-  if (stageQc.length > 0) {
-    stageQc.forEach((qc, idx) => {
-      rows.push([
-        `QC_${idx + 1} (${qc.qc_gate} - ${qc.decision})`,
-        'QC',
-        String(qc.qty_accepted ?? card.good_qty),
-        String(qc.qty_inspected ?? card.quantity),
-        '+0',
-        String(qc.qty_rejected || 0),
-        String((qc.qty_accepted ?? card.good_qty) - (qc.qty_inspected ?? card.quantity)),
-        qc.decision === 'PASS' ? '|--●--|' : '|<--|',
-      ]);
-    });
-  }
-  if (rows.length === 0) {
-    rows.push([
-      `01_${normStage === 'VMC_QC' ? 'VMC' : 'CNC'} Machining`,
-      'D',
-      String(card.good_qty || 0),
-      String(card.quantity || 0),
-      '+0.0500',
-      '0.0500',
-      '0.0000',
-      '|--●--|',
-    ]);
-  }
-
-  const totalChars = rows.length;
-  const inTol = stageQc.length > 0 ? stageQc.filter((q) => q.decision === 'PASS').length || totalChars : totalChars;
-  const outTol = Math.max(0, totalChars - inTol);
+  const inspectedBy = latestQc?.inspector_name || latestOp?.operator_name || 'Operator';
+  const inspQty = Number(latestQc?.qty_inspected ?? card.quantity ?? 0);
+  const okQty = Number(latestQc?.qty_accepted ?? card.good_qty ?? 0);
+  const rejQty = Number(latestQc?.qty_rejected ?? card.rejected_qty ?? 0);
+  const reworkQty = Number(latestQc?.qty_rework ?? card.rework_qty ?? 0);
+  const dateStr = fmtDate(latestQc?.created_at || latestOp?.ended_at || new Date());
 
   const buffer = await buildPdfBuffer((doc) => {
-    // Top Header Box (CMM Inspection Report style)
-    const startX = 40;
-    const width = 515;
-    doc.rect(startX, 36, width, 118).lineWidth(1).stroke('#1e293b');
+    const startX = 35;
+    const width = 525;
 
-    doc.font('Helvetica-Bold').fontSize(14).fillColor('#0f172a').text('ULTRAMODE ENGINEERING', startX, 46, { width, align: 'center' });
-    doc.font('Helvetica').fontSize(8.5).fillColor('#475569').text(`${normStage === 'VMC_QC' ? 'VMC' : 'CNC'} CMM / Machine Inspection Report`, startX, 63, { width, align: 'center' });
+    // Company Header Box
+    doc.rect(startX, 28, width, 38).lineWidth(0.9).stroke('#0f172a');
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#0f172a').text('Ultramode Engineering', startX + 10, 34, { width: width - 20, align: 'center' });
+    doc.font('Helvetica').fontSize(8).fillColor('#334155').text('Sr no 134/1/2/2, Dalvi wadi, Dhayari, near Naned phata, Pune-411041', startX + 10, 49, { width: width - 20, align: 'center' });
 
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Plan Name', startX + 12, 82);
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0f172a').text(`${card.part_name || '—'} . ${card.route_card_no}`, startX + 12, 93);
+    // Report Title Bar
+    doc.rect(startX, 66, width, 20).fill('#f8fafc').stroke('#0f172a');
+    doc.font('Helvetica-Bold').fontSize(10).fillColor('#0f172a').text('IN PROCESS INSPECTION REPORT', startX, 71, { width, align: 'center' });
 
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Date', startX + 350, 82);
-    doc.font('Helvetica').fontSize(9).fillColor('#0f172a').text(new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }), startX + 350, 93);
+    // Metadata 3-Column Grid (Part Name/No | Inspection/OK/Rej/Rework Qty | Date/Inspected by)
+    const my = 86;
+    doc.rect(startX, my, width, 36).stroke('#0f172a');
+    doc.moveTo(startX + 205, my).lineTo(startX + 205, my + 36).stroke('#0f172a');
+    doc.moveTo(startX + 385, my).lineTo(startX + 385, my + 36).stroke('#0f172a');
+    doc.moveTo(startX, my + 18).lineTo(startX + width, my + 18).stroke('#0f172a');
 
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Drawing No.', startX + 12, 112);
-    doc.font('Helvetica').fontSize(9).fillColor('#0f172a').text(card.part_number || card.route_card_no, startX + 12, 123);
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0f172a');
+    doc.text(`Part Name: ${card.part_name || '—'}`, startX + 5, my + 5, { width: 195 });
+    doc.text(`Part No : ${card.part_number || card.route_card_no}`, startX + 5, my + 23, { width: 195 });
 
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Customer', startX + 190, 112);
-    doc.font('Helvetica').fontSize(9).fillColor('#0f172a').text(card.customer?.company_name || card.customer_name || '—', startX + 190, 123);
+    doc.text(`Inspection qty- ${inspQty}`, startX + 210, my + 5, { width: 85 });
+    doc.text(`Rej qty- ${rejQty}`, startX + 300, my + 5, { width: 80 });
+    doc.text(`OK qty- ${okQty}`, startX + 210, my + 23, { width: 85 });
+    doc.text(`Rework qty- ${reworkQty}`, startX + 300, my + 23, { width: 80 });
 
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#475569').text('Operator / Machine', startX + 350, 112);
-    doc.font('Helvetica').fontSize(8.5).fillColor('#0f172a').text(`${operatorName} • ${machineLabel}`, startX + 350, 123, { width: 155 });
+    doc.text(`Date- ${dateStr}`, startX + 390, my + 5, { width: 130 });
+    doc.text(`Inspected by- ${inspectedBy}`, startX + 390, my + 23, { width: 130 });
 
-    // Overall Result Box
-    doc.y = 166;
-    doc.rect(startX, 166, width, 74).lineWidth(0.7).stroke('#94a3b8');
-    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#0f172a').text('Overall Result', startX + 12, 174);
-    doc.font('Helvetica').fontSize(8.5).fillColor('#334155');
-    doc.text(`All Characteristics: ${totalChars}`, startX + 12, 190);
-    doc.text(`..In Tolerance: ${inTol}`, startX + 12, 203);
-    doc.text(`..Out of Tolerance: ${outTol}`, startX + 12, 216);
-    const cardStarted = normStage === 'VMC_QC' ? card.vmc_started_at : card.cnc_started_at;
-    const cardEnded = normStage === 'VMC_QC' ? card.vmc_completed_at : card.cnc_completed_at;
-    const startVal = latestOp?.started_at || cardStarted;
-    const endVal = latestOp?.ended_at || cardEnded;
-    const totalRunSec = stageOps.length > 0
-      ? stageOps.reduce((s, o) => s + getOpDurationSeconds(o), 0)
-      : startVal && endVal
-        ? Math.max(0, Math.floor((new Date(endVal).getTime() - new Date(startVal).getTime()) / 1000))
-        : 0;
-    doc.text(`Start Time: ${fmtDateTime(startVal)}`, startX + 250, 190);
-    doc.text(`End Time: ${fmtDateTime(endVal)}`, startX + 250, 203);
-    doc.text(`Total Run Time: ${fmtSimpleDuration(totalRunSec)}`, startX + 250, 216);
+    // Table Header: Description (Sr.No | Parameters | Specifications) + Observation (10 cols)
+    const ty = my + 36;
+    const descW = 205;
+    const obsW = width - descW; // 320 -> 10 cols of 32 each
+    const colW = 32;
 
-    let y = 254;
-    const cols = [
-      { label: 'Name', w: 155 },
-      { label: 'ID', w: 32 },
-      { label: 'Actual', w: 55 },
-      { label: 'Nominal', w: 55 },
-      { label: 'pos Tol', w: 50 },
-      { label: 'neg Tol', w: 50 },
-      { label: 'Diff', w: 58 },
-      { label: '<--|-->', w: 60 },
+    doc.rect(startX, ty, descW, 16).fill('#f1f5f9').stroke('#0f172a');
+    doc.rect(startX + descW, ty, obsW, 16).fill('#f1f5f9').stroke('#0f172a');
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0f172a');
+    doc.text('Description', startX, ty + 4, { width: descW, align: 'center' });
+    doc.text('Observation', startX + descW, ty + 4, { width: obsW, align: 'center' });
+
+    const subY = ty + 16;
+    doc.rect(startX, subY, 32, 18).stroke('#0f172a');
+    doc.rect(startX + 32, subY, 83, 18).stroke('#0f172a');
+    doc.rect(startX + 115, subY, 90, 18).stroke('#0f172a');
+    doc.text('Sr.No', startX + 2, subY + 5, { width: 28, align: 'center' });
+    doc.text('Parameters', startX + 34, subY + 5, { width: 79, align: 'center' });
+    doc.text('Specifications', startX + 117, subY + 5, { width: 86, align: 'center' });
+    for (let k = 0; k < 10; k++) {
+      doc.rect(startX + descW + k * colW, subY, colW, 18).stroke('#0f172a');
+      doc.text(String(k + 1), startX + descW + k * colW, subY + 5, { width: colW, align: 'center' });
+    }
+
+    // Parameter Rows
+    const paramRows = [
+      ['1', `${normStage === 'VMC_QC' ? 'VMC' : 'CNC'} Run`, `${latestOp?.machine?.machine_code || 'M/C'} (${fmtSimpleDuration(stageOps.reduce((s, o) => s + getOpDurationSeconds(o), 0))})`],
+      ['2', 'Dimensional Check', latestQc?.defect_reason || 'As per Drawing'],
+      ['3', 'Visual / Surface', latestQc?.decision === 'PASS' ? 'OK / Free from Burr' : latestQc?.decision || 'Checked'],
+      ['4', 'Start / End Time', `${fmtDateTime(latestOp?.started_at || card.cnc_started_at)} to ${fmtDateTime(latestOp?.ended_at || card.cnc_completed_at)}`],
+      ['5', 'Batch / Heat No.', card.rm_heat_number || '—'],
     ];
-    let x = startX;
-    doc.rect(startX, y, width, 20).fill('#f1f5f9').stroke('#cbd5e1');
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a');
-    for (const c of cols) {
-      doc.text(c.label, x + 4, y + 6, { width: c.w - 8, align: 'left' });
-      x += c.w;
-    }
-    y += 20;
 
-    doc.font('Helvetica').fontSize(8).fillColor('#1e293b');
-    for (const r of rows) {
-      doc.rect(startX, y, width, 18).stroke('#e2e8f0');
-      x = startX;
-      for (let ci = 0; ci < cols.length; ci++) {
-        doc.text(String(r[ci] ?? ''), x + 4, y + 5, { width: cols[ci].w - 8, align: 'left' });
-        x += cols[ci].w;
+    let ry = subY + 18;
+    const rowH = 30;
+    doc.font('Helvetica').fontSize(6.8).fillColor('#0f172a');
+    for (const r of paramRows) {
+      doc.rect(startX, ry, 32, rowH).stroke('#0f172a');
+      doc.rect(startX + 32, ry, 83, rowH).stroke('#0f172a');
+      doc.rect(startX + 115, ry, 90, rowH).stroke('#0f172a');
+      doc.text(r[0], startX + 2, ry + 10, { width: 28, align: 'center' });
+      doc.text(r[1], startX + 35, ry + 8, { width: 77 });
+      doc.text(r[2], startX + 118, ry + 5, { width: 84 });
+      for (let k = 0; k < 10; k++) {
+        doc.rect(startX + descW + k * colW, ry, colW, rowH).stroke('#0f172a');
       }
-      y += 18;
+      ry += rowH;
     }
 
-    drawFooter(doc, `ULTRAMODE ENGINEERING • CMM Inspection Report (${card.route_card_no})`);
+    drawFooter(doc, `ULTRAMODE ENGINEERING • IN PROCESS INSPECTION REPORT (${card.route_card_no})`);
   });
 
-  return { filename: `CMM-Report-${card.route_card_no}-${normStage}.pdf`, buffer };
+  return { filename: `In-Process-Inspection-${card.route_card_no}-${normStage}.pdf`, buffer };
+}
+
+async function generatePdirReportPdf(routeCardId) {
+  const card = await routeCardService.getRouteCardById(parseInt(routeCardId, 10));
+  if (!card) throw new Error('Route card not found');
+
+  const finalQc = (card.qcInspections || []).find((q) => q.qc_gate === 'FINAL_INSPECTION') || null;
+  const qty = Number(card.good_qty || card.quantity || 0);
+  const dateStr = fmtDate(card.marking_completed_at || card.final_qc_at || new Date());
+
+  const buffer = await buildPdfBuffer((doc) => {
+    const startX = 30;
+    const width = 535;
+
+    // Header Box
+    doc.rect(startX, 25, width, 30).lineWidth(0.9).stroke('#0f172a');
+    doc.font('Helvetica-Bold').fontSize(12).fillColor('#0f172a').text('ULTRAMODE ENGINEERING', startX, 31, { width, align: 'center' });
+    doc.font('Helvetica').fontSize(7).fillColor('#334155').text('UF-QA-07/R-00', startX + width - 75, 34, { width: 70, align: 'right' });
+
+    doc.rect(startX, 55, width, 16).fill('#f8fafc').stroke('#0f172a');
+    doc.font('Helvetica-Bold').fontSize(9).fillColor('#0f172a').text('PRE-DESPATCH INSPECTION REPORT', startX, 59, { width, align: 'center' });
+
+    // Metadata Grid
+    const my = 71;
+    doc.rect(startX, my, width, 48).stroke('#0f172a');
+    doc.moveTo(startX, my + 16).lineTo(startX + width, my + 16).stroke('#0f172a');
+    doc.moveTo(startX, my + 32).lineTo(startX + width, my + 32).stroke('#0f172a');
+    doc.moveTo(startX + 210, my).lineTo(startX + 210, my + 48).stroke('#0f172a');
+    doc.moveTo(startX + 350, my).lineTo(startX + 350, my + 48).stroke('#0f172a');
+
+    doc.font('Helvetica-Bold').fontSize(7).fillColor('#0f172a');
+    doc.text(`CUSTOMER NAME: ${card.customer?.company_name || card.customer_name || '—'}`, startX + 4, my + 5, { width: 202 });
+    doc.text(`PO NUMBER: ${card.customer_po_no || '—'}`, startX + 214, my + 5, { width: 132 });
+    doc.text(`Date: ${dateStr}`, startX + 354, my + 5, { width: 175 });
+
+    doc.text(`Part Name.: ${card.part_name || '—'}`, startX + 4, my + 21, { width: 202 });
+    doc.text(`REPORT NO.: ${card.final_inspection_cert_no || card.route_card_no}`, startX + 214, my + 21, { width: 132 });
+    doc.text(`Delivery Note: ${card.challan_no || card.route_card_no}  |  Qty: ${qty}`, startX + 354, my + 21, { width: 175 });
+
+    doc.text(`Part No. / Drawing No: ${card.part_number || card.route_card_no}`, startX + 4, my + 37, { width: 202 });
+    doc.text(`Heat / Batch: ${card.rm_heat_number || '—'}`, startX + 214, my + 37, { width: 132 });
+    doc.text(`Serials: ${card.marking_serial_from || '—'} .. ${card.marking_serial_to || '—'}`, startX + 354, my + 37, { width: 175 });
+
+    // Table Header: Sr No. | Parameter | Specification | OBSERVATION (1..10) | REMARKS
+    const ty = my + 48;
+    const wSr = 28;
+    const wParam = 105;
+    const wSpec = 82;
+    const wObs = 25; // 10 * 25 = 250
+    const wRem = width - (wSr + wParam + wSpec + 10 * wObs); // 70
+
+    doc.rect(startX, ty, wSr, 26).fill('#f1f5f9').stroke('#0f172a');
+    doc.rect(startX + wSr, ty, wParam, 26).fill('#f1f5f9').stroke('#0f172a');
+    doc.rect(startX + wSr + wParam, ty, wSpec, 26).fill('#f1f5f9').stroke('#0f172a');
+    doc.rect(startX + wSr + wParam + wSpec, ty, 10 * wObs, 13).fill('#f1f5f9').stroke('#0f172a');
+    doc.rect(startX + wSr + wParam + wSpec + 10 * wObs, ty, wRem, 26).fill('#f1f5f9').stroke('#0f172a');
+
+    doc.font('Helvetica-Bold').fontSize(7).fillColor('#0f172a');
+    doc.text('Sr No.', startX + 2, ty + 9, { width: wSr - 4, align: 'center' });
+    doc.text('Parameter', startX + wSr + 2, ty + 9, { width: wParam - 4, align: 'center' });
+    doc.text('Specification', startX + wSr + wParam + 2, ty + 9, { width: wSpec - 4, align: 'center' });
+    doc.text('OBSERVATION', startX + wSr + wParam + wSpec, ty + 3, { width: 10 * wObs, align: 'center' });
+    doc.text('REMARKS', startX + wSr + wParam + wSpec + 10 * wObs + 2, ty + 9, { width: wRem - 4, align: 'center' });
+
+    for (let k = 0; k < 10; k++) {
+      doc.rect(startX + wSr + wParam + wSpec + k * wObs, ty + 13, wObs, 13).stroke('#0f172a');
+      doc.text(String(k + 1), startX + wSr + wParam + wSpec + k * wObs, ty + 16, { width: wObs, align: 'center' });
+    }
+
+    const pdirRows = [
+      ['1', 'Dimensional Check', finalQc?.defect_reason || 'As per Drawing', 'OK'],
+      ['2', 'Surface Finish / Coating', card.coating_type || 'Standard', 'OK'],
+      ['3', 'Heat Treatment / Hardness', card.heat_treatment_required ? 'Verified' : 'N/A', 'OK'],
+      ['4', 'Part Marking / Serial', card.marking_type || 'Laser / QR', 'OK'],
+      ['5', 'Visual Inspection', 'Free from Burr / Dent', 'OK'],
+    ];
+
+    let ry = ty + 26;
+    doc.font('Helvetica').fontSize(7).fillColor('#0f172a');
+    for (const r of pdirRows) {
+      doc.rect(startX, ry, wSr, 22).stroke('#0f172a');
+      doc.rect(startX + wSr, ry, wParam, 22).stroke('#0f172a');
+      doc.rect(startX + wSr + wParam, ry, wSpec, 22).stroke('#0f172a');
+      doc.text(r[0], startX + 2, ry + 7, { width: wSr - 4, align: 'center' });
+      doc.text(r[1], startX + wSr + 4, ry + 7, { width: wParam - 8 });
+      doc.text(r[2], startX + wSr + wParam + 4, ry + 7, { width: wSpec - 8 });
+      for (let k = 0; k < 10; k++) {
+        doc.rect(startX + wSr + wParam + wSpec + k * wObs, ry, wObs, 22).stroke('#0f172a');
+      }
+      doc.rect(startX + wSr + wParam + wSpec + 10 * wObs, ry, wRem, 22).stroke('#0f172a');
+      doc.text(r[3], startX + wSr + wParam + wSpec + 10 * wObs + 2, ry + 7, { width: wRem - 4, align: 'center' });
+      ry += 22;
+    }
+
+    // Footer Grid
+    doc.rect(startX, ry, width, 42).stroke('#0f172a');
+    doc.moveTo(startX, ry + 21).lineTo(startX + width, ry + 21).stroke('#0f172a');
+    doc.font('Helvetica-Bold').fontSize(7).fillColor('#0f172a');
+    doc.text(`SUPP. REMARKS: ${card.remarks || '—'}`, startX + 5, ry + 6);
+    doc.text('REMARKS: ACCEPTED / REJECTED / COND. ACCEPTED', startX + 300, ry + 6);
+    doc.text(`Inspected By: ${finalQc?.inspector_name || 'Admin'}`, startX + 5, ry + 27);
+    doc.text('Approved By: Admin', startX + 220, ry + 27);
+    doc.text(`Date: ${dateStr}`, startX + 400, ry + 27);
+  });
+
+  return { filename: `PDIR-${card.route_card_no}.pdf`, buffer };
+}
+
+async function generateOrderConfirmationPdf(quotationId) {
+  const quote = await Inquiry.findByPk(parseInt(quotationId, 10), {
+    include: [
+      { model: Customer, as: 'customer' },
+      { model: Estimation, as: 'estimations' },
+    ],
+  });
+  if (!quote) throw new Error('Quotation not found');
+
+  const dateStr = fmtDate(quote.approved_at || quote.created_at || new Date());
+  const ocNo = `OC-${quote.quote_code || quote.id}`;
+  const poRef = quote.customer_po_no || quote.po_number || '-';
+  const custName = quote.customer?.company_name || quote.customer_name || '-';
+  const custAddr = quote.customer?.address || quote.customer?.billing_address || '-';
+  const custCode = quote.customer?.customer_code || String(quote.customer_id || '-');
+
+  const latestEst = Array.isArray(quote.estimations) && quote.estimations.length > 0
+    ? [...quote.estimations].sort((a, b) => (b.revision_no || b.id || 0) - (a.revision_no || a.id || 0))[0]
+    : null;
+
+  const qty = Number(quote.quantity || latestEst?.quantity || 1);
+  const totalAmt = Number(
+    latestEst?.quoted_price ||
+    quote.quoted_price ||
+    latestEst?.cost_breakdown?.summary?.final_quoted_total_currency ||
+    latestEst?.total_estimated_cost ||
+    0
+  );
+  const unitPrice = Number(latestEst?.unit_price || (qty > 0 ? totalAmt / qty : totalAmt));
+
+  const items = [{
+    part_no: quote.part_number || quote.part_no || '-',
+    part_name: quote.part_name || 'Precision Machined Component',
+    quantity: qty,
+    unit_price: unitPrice,
+    total_amount: totalAmt,
+  }];
+
+  const subtotal = totalAmt;
+
+  const buffer = await buildPdfBuffer((doc) => {
+    const startX = 30;
+    const width = 535;
+    const navy = '#2c447e';
+
+    // Outer frame
+    doc.rect(startX, 25, width, 770).stroke('#0f172a');
+
+    // Top Header: Left Company Info, Right ORDER CONFIRMATION + Metadata
+    doc.font('Helvetica-Bold').fontSize(13).fillColor('#0f172a').text('ULTRAMODE ENGINEERING', startX + 10, 34);
+    doc.font('Helvetica').fontSize(7.5).fillColor('#334155')
+      .text('Precision CNC & VMC Machining Works', startX + 10, 50)
+      .text('Pune, Maharashtra, India', startX + 10, 61)
+      .text('Email: sales@ultramode.in', startX + 10, 72);
+
+    doc.font('Helvetica-Bold').fontSize(18).fillColor('#5b74a8')
+      .text('ORDER CONFIRMATION', startX + 240, 32, { width: 285, align: 'right' });
+
+    // Metadata table on top right
+    const metaX = startX + 310;
+    let my = 56;
+    const metaRows = [
+      ['Number', ocNo],
+      ['Date', dateStr],
+      ['PO Ref No', poRef],
+      ['Ref Date', dateStr],
+      ['Customer ID', custCode],
+    ];
+    metaRows.forEach(([k, v], idx) => {
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0f172a').text(k, metaX, my + 2, { width: 80 });
+      doc.rect(metaX + 85, my, 130, 13).fillAndStroke(idx === 2 ? '#e2e8f0' : '#ffffff', '#0f172a');
+      doc.font('Helvetica').fontSize(7.5).fillColor('#0f172a').text(String(v), metaX + 88, my + 3, { width: 124, align: 'center' });
+      my += 13;
+    });
+
+    // 3-Column Address & Shipping Block
+    let y = 132;
+    const c1W = 175;
+    const c2W = 175;
+    const c3W = width - c1W - c2W;
+
+    doc.rect(startX, y, c1W, 15).fill(navy);
+    doc.rect(startX + c1W, y, c2W, 15).fill(navy);
+    doc.rect(startX + c1W + c2W, y, c3W, 15).fill(navy);
+
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#ffffff')
+      .text('CUSTOMER', startX + 5, y + 4)
+      .text('SHIP TO', startX + c1W + 5, y + 4)
+      .text('SHIPPING DETAILS', startX + c1W + c2W + 5, y + 4);
+
+    y += 15;
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a')
+      .text(custName, startX + 5, y + 5, { width: c1W - 10 })
+      .text(custName, startX + c1W + 5, y + 5, { width: c2W - 10 });
+    doc.font('Helvetica').fontSize(7.5).fillColor('#334155')
+      .text(custAddr, startX + 5, y + 17, { width: c1W - 10 })
+      .text(custAddr, startX + c1W + 5, y + 17, { width: c2W - 10 });
+
+    const shipX = startX + c1W + c2W + 5;
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0f172a')
+      .text('Freight Type:', shipX, y + 5)
+      .text('Est Ship Date:', shipX, y + 17)
+      .text('Payment:', shipX, y + 29);
+    doc.font('Helvetica').fontSize(7.5).fillColor('#0f172a')
+      .text('EX-WORKS', shipX + 65, y + 5)
+      .text(quote.delivery_weeks ? `${quote.delivery_weeks} weeks` : '6 weeks', shipX + 65, y + 17)
+      .text(quote.payment_terms || '50% Advance, 50% Before Dispatch', shipX + 65, y + 29, { width: c3W - 72 });
+
+    // Items Table Header
+    y = 210;
+    const cols = [
+      { label: 'PART NUMBER', w: 72 },
+      { label: 'UNIT OF MEASURE', w: 60 },
+      { label: 'DESCRIPTION', w: 165 },
+      { label: 'QTY', w: 42 },
+      { label: 'UNIT PRICE', w: 68 },
+      { label: 'TAX', w: 42 },
+      { label: 'TOTAL AMOUNT', w: 86 },
+    ];
+    let cx = startX;
+    doc.rect(startX, y, width, 24).fill(navy);
+    cols.forEach((col) => {
+      doc.rect(cx, y, col.w, 24).stroke('#ffffff');
+      doc.font('Helvetica-Bold').fontSize(7).fillColor('#ffffff')
+        .text(col.label, cx + 2, y + 6, { width: col.w - 4, align: 'center' });
+      cx += col.w;
+    });
+
+    y += 24;
+    items.forEach((it) => {
+      const qty = Number(it.quantity || 1);
+      const rate = Number(it.unit_price || 0);
+      const amt = Number(it.total_amount ?? qty * rate);
+      const rowVals = [
+        it.part_no || '-',
+        it.uom || 'Nos',
+        it.part_name || it.description || '-',
+        String(qty),
+        rate.toFixed(2),
+        '-',
+        amt.toFixed(2),
+      ];
+      let rx = startX;
+      cols.forEach((col, i) => {
+        doc.rect(rx, y, col.w, 20).stroke('#0f172a');
+        doc.font('Helvetica').fontSize(7.5).fillColor('#0f172a')
+          .text(rowVals[i], rx + 3, y + 6, { width: col.w - 6, align: i >= 3 ? 'right' : 'left' });
+        rx += col.w;
+      });
+      y += 20;
+    });
+
+    // Subtotal row
+    const subLabelX = startX + 72 + 60 + 165 + 42;
+    doc.rect(subLabelX, y, 68 + 42, 16).stroke('#0f172a');
+    doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a').text('Subtotal', subLabelX + 4, y + 4);
+    doc.rect(subLabelX + 68 + 42, y, 86, 16).stroke('#0f172a');
+    doc.text(subtotal.toFixed(2), subLabelX + 68 + 42 + 4, y + 4, { width: 78, align: 'right' });
+
+    y += 26;
+    // Terms & Bank Details
+    const termsW = 300;
+    const bankW = width - termsW - 10;
+    doc.rect(startX, y, termsW, 15).fill(navy);
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#ffffff').text('TERMS OF SALE AND OTHER COMMENTS', startX + 5, y + 4);
+    doc.rect(startX, y + 15, termsW, 68).stroke('#0f172a');
+    doc.font('Helvetica').fontSize(7.5).fillColor('#0f172a')
+      .text('* Delivery 6 weeks, after receipt of advance payment', startX + 5, y + 22)
+      .text('* Despatch After Receipt of Balance Payment.', startX + 5, y + 36)
+      .text('* Packing As per Our Standard.', startX + 5, y + 50);
+
+    // Bank Details (Yellow highlight)
+    const bankX = startX + termsW + 10;
+    doc.rect(bankX, y, bankW, 83).fillAndStroke('#fef08a', '#0f172a');
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0f172a')
+      .text('* BANK DETAILS:-', bankX + 6, y + 6)
+      .text('A/c Holder Name - ULTRAMODE ENGINEERING', bankX + 6, y + 20)
+      .text('Bank Name - Axis Bank Ltd. (India)', bankX + 6, y + 34)
+      .text('IFSC/NEFT/RTGS: UTIB0000000', bankX + 6, y + 48);
+
+    y += 96;
+    // Additional Details
+    doc.rect(startX, y, width, 15).fill('#64748b');
+    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#ffffff').text('ADDITIONAL DETAILS', startX + 5, y + 4);
+    y += 18;
+    doc.font('Helvetica').fontSize(7.5).fillColor('#0f172a')
+      .text('Country of Origin:   INDIA', startX + 5, y)
+      .text('Port of Embarkation:   MUMBAI', startX + 5, y + 13)
+      .text('Reason for Order:   Manufacturing & Supply', startX + 5, y + 26);
+
+    y += 50;
+    doc.font('Helvetica').fontSize(8).text('I certify the above to be true and correct to the best of my knowledge.', startX + 5, y);
+    y += 28;
+    doc.font('Helvetica-Bold').fontSize(8).text('ULTRAMODE ENGINEERING', startX + 5, y);
+    doc.text(`Date : ${dateStr}`, startX + 380, y);
+  });
+
+  return { filename: `Order-Confirmation-${ocNo}.pdf`, buffer };
 }
 
 module.exports = {
@@ -1490,4 +1756,6 @@ module.exports = {
   generateMachineTimeReportPdf,
   generateMachineTimeSummaryPdf,
   generateCmmInspectionReportPdf,
+  generatePdirReportPdf,
+  generateOrderConfirmationPdf,
 };

@@ -427,16 +427,23 @@ async function receive(id, data, reqUser) {
         { transaction }
       );
 
-      await poItem.update(
-        {
-          quantity_received: newReceived,
-          quantity_accepted: newAccepted,
-          quantity_rejected: newRejected,
-          quantity_returned: newReturned,
-          receive_closed: Boolean(isFinal),
-        },
-        { transaction }
-      );
+      const itemUpdates = {
+        quantity_received: newReceived,
+        quantity_accepted: newAccepted,
+        quantity_rejected: newRejected,
+        quantity_returned: newReturned,
+        receive_closed: Boolean(isFinal),
+      };
+      if (isFinal) {
+        const rate = Number(poItem.current_purchase_price || poItem.rate || 0);
+        const gstPct = Number(poItem.gst_percentage || poItem.gst_percent || 0);
+        const finalAmt = roundToTwo(newAccepted * rate);
+        const finalGst = roundToTwo((finalAmt * gstPct) / 100);
+        itemUpdates.amount = finalAmt;
+        itemUpdates.gst_amount = finalGst;
+        itemUpdates.grand_total = roundToTwo(finalAmt + finalGst);
+      }
+      await poItem.update(itemUpdates, { transaction });
     }
 
     const refreshedLines = await PurchaseOrderItem.findAll({
@@ -444,7 +451,10 @@ async function receive(id, data, reqUser) {
       transaction,
     });
     const status = computePoStatus(refreshedLines);
-    await purchaseOrder.update({ status }, { transaction });
+    const subtotal = roundToTwo(refreshedLines.reduce((sum, l) => sum + Number(l.amount || 0), 0));
+    const total_gst = roundToTwo(refreshedLines.reduce((sum, l) => sum + Number(l.gst_amount || 0), 0));
+    const grand_total = roundToTwo(subtotal + total_gst);
+    await purchaseOrder.update({ status, subtotal, total_gst, grand_total }, { transaction });
 
     return {
       purchase_order_id: purchaseOrder.id,

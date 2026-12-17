@@ -195,3 +195,50 @@ exports.parseLabReport = async (req, res) => {
     res.status(400).json({ error: error.message || 'Failed to parse Lab Report PDF' });
   }
 };
+
+exports.parseCmmReport = async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Please upload a CMM Inspection Report PDF file.' });
+    let text = '';
+    try {
+      const pdfParse = require('pdf-parse');
+      if (typeof pdfParse === 'function') {
+        const parsed = await pdfParse(req.file.buffer);
+        text = String(parsed?.text || '');
+      } else if (pdfParse && typeof pdfParse.PDFParse === 'function') {
+        const parser = new pdfParse.PDFParse({ data: req.file.buffer });
+        const parsed = await parser.getText();
+        text = String(parsed?.text || '');
+      }
+    } catch (_) {
+      text = '';
+    }
+
+    const allMatch = text.match(/All\s*Characteristics\s*[:\-\.\s]*(\d+)/i);
+    const inTolMatch = text.match(/In\s*Tolerance\s*[:\-\.\s]*(\d+)/i);
+    const outTolMatch = text.match(/Out\s*of\s*tolerance\s*[:\-\.\s]*(\d+)/i);
+    const planMatch = text.match(/Plan\s*Name\s*[:\-]?\s*([^\n\r]+)/i);
+
+    const allCharacteristics = allMatch ? parseInt(allMatch[1], 10) : 0;
+    const inTolerance = inTolMatch ? parseInt(inTolMatch[1], 10) : 0;
+    const outOfTolerance = outTolMatch ? parseInt(outTolMatch[1], 10) : 0;
+    const planName = planMatch ? planMatch[1].trim() : '';
+
+    const hasExplicitFail = /\b(FAIL|FAILED|REJECTED|NOT\s*OK)\b/i.test(text);
+    const passed = outOfTolerance === 0 && (inTolerance > 0 || allCharacteristics > 0) && !hasExplicitFail;
+
+    return res.json({
+      success: true,
+      passed,
+      allCharacteristics,
+      inTolerance,
+      outOfTolerance,
+      planName,
+      summary: passed
+        ? `PASSED CMM (${inTolerance}/${allCharacteristics || inTolerance} In Tolerance, 0 Out of Tolerance)`
+        : `FAILED CMM (${outOfTolerance} Out of Tolerance out of ${allCharacteristics || (inTolerance + outOfTolerance)})`,
+    });
+  } catch (error) {
+    res.status(400).json({ error: error.message || 'Failed to parse CMM Report PDF' });
+  }
+};
