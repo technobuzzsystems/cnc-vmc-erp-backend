@@ -430,6 +430,11 @@ async function saveProcessFlow(id, payload = {}) {
     err.statusCode = 404;
     throw err;
   }
+  if (['Approved', 'Converted'].includes(inquiry.status)) {
+    const err = new Error('Quotation is already approved and locked; Process Flow cannot be edited.');
+    err.statusCode = 400;
+    throw err;
+  }
 
   const steps = normalizeProcessSteps(payload.steps, payload);
   if (steps.length === 0) {
@@ -494,6 +499,12 @@ async function calculateEstimation(data) {
 
   const inquiry_id = data.inquiry_id ? parseInt(data.inquiry_id, 10) : drawing?.inquiry_id || null;
   const inquiry = inquiry_id ? await Inquiry.findByPk(inquiry_id) : null;
+
+  if (inquiry && ['Approved', 'Converted'].includes(inquiry.status)) {
+    const err = new Error('Quotation is already approved and locked; Cost Sheet cannot be edited.');
+    err.statusCode = 400;
+    throw err;
+  }
 
   if (inquiry && !inquiry.process_flow) {
     const err = new Error('Please select and save the Job Card Process Flow first before opening the Cost Sheet.');
@@ -579,6 +590,7 @@ async function calculateEstimation(data) {
 
       let rusting_cost = 0;
       let coating_cost = 0;
+      let extra_step_ops_cost = 0;
       let computedStepCosts = null;
 
       // Multi-Pass Repeating Step-by-Step Costing (matches inquiry.process_flow.steps!)
@@ -644,6 +656,7 @@ async function calculateEstimation(data) {
             } else {
               cost = roundMoney(direct_cost);
             }
+            extra_step_ops_cost = roundMoney(extra_step_ops_cost + cost);
           }
 
           return {
@@ -707,6 +720,7 @@ async function calculateEstimation(data) {
           heat_treatment_cost +
           rusting_cost +
           coating_cost +
+          extra_step_ops_cost +
           other_ops_cost +
           marking_cost
       );
@@ -962,8 +976,8 @@ async function calculateEstimation(data) {
 async function reviseQuotation(inquiryId, data) {
   const inquiry = await Inquiry.findByPk(parseInt(inquiryId, 10));
   if (!inquiry) throw new Error('Inquiry not found');
-  if (inquiry.status === 'Converted') {
-    throw new Error('Cannot revise a quotation that has already been converted to a Route Card');
+  if (['Approved', 'Converted'].includes(inquiry.status)) {
+    throw new Error('Cannot revise a quotation that has already been approved or converted to a Route Card');
   }
   return calculateEstimation({ ...data, inquiry_id: inquiry.id });
 }
@@ -1116,6 +1130,12 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
 async function updateEstimationAmount(inquiryId, { quoted_price }) {
   const parsedId = parseInt(inquiryId, 10);
   if (Number.isNaN(parsedId)) throw new Error('Invalid inquiry ID');
+  const inquiry = await Inquiry.findByPk(parsedId);
+  if (inquiry && ['Approved', 'Converted'].includes(inquiry.status)) {
+    const err = new Error('Quotation is already approved and locked; amount cannot be edited.');
+    err.statusCode = 400;
+    throw err;
+  }
   const price = Number(quoted_price);
   if (!Number.isFinite(price) || price < 0) throw new Error('Valid quoted price is required');
 

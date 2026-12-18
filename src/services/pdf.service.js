@@ -713,6 +713,7 @@ async function generateRouteCardPdf(routeCardId) {
 async function generateJobWorkChallanPdf(routeCardId, type = 'heat_treatment') {
   const card = await routeCardService.getRouteCardById(routeCardId);
   const plain = card.get({ plain: true });
+  const brand = getCompanyBranding();
   const normType = String(type || 'heat_treatment').toLowerCase();
   const isCoating = normType === 'coating';
   const isRusting = normType === 'rusting';
@@ -728,81 +729,282 @@ async function generateJobWorkChallanPdf(routeCardId, type = 'heat_treatment') {
   const dept = isCoating ? plain.coating_department : isRusting ? plain.rusting_department : plain.heat_treatment_department;
   const sentAt = isCoating ? plain.coating_sent_at : isRusting ? plain.rusting_sent_at : plain.heat_treatment_sent_at;
   const receivedAt = isCoating ? plain.coating_received_at : isRusting ? plain.rusting_received_at : plain.heat_treatment_returned_at;
-  const outQty = isCoating
-    ? plain.coating_out_qty || plain.good_qty || plain.quantity
-    : isRusting
-    ? plain.rusting_out_qty || plain.good_qty || plain.quantity
-    : plain.heat_treatment_out_qty || plain.good_qty || plain.quantity;
-  const inQty = isCoating
-    ? plain.coating_in_qty || plain.coating_completed_qty || 0
-    : isRusting
-    ? plain.rusting_in_qty || 0
-    : plain.heat_treatment_in_qty || 0;
+  const outQty = Number(
+    isCoating
+      ? plain.coating_out_qty || plain.good_qty || plain.quantity || 0
+      : isRusting
+      ? plain.rusting_out_qty || plain.good_qty || plain.quantity || 0
+      : plain.heat_treatment_out_qty || plain.good_qty || plain.quantity || 0
+  );
+  const inQty = Number(
+    isCoating
+      ? plain.coating_in_qty || plain.coating_completed_qty || 0
+      : isRusting
+      ? plain.rusting_in_qty || 0
+      : plain.heat_treatment_in_qty || 0
+  );
+  const pendingQty = Math.max(0, outQty - inQty);
 
-  const title = isCoating
-    ? mode === 'IN_HOUSE' ? 'COATING IN-HOUSE SLIP' : 'COATING JOB-WORK CHALLAN'
+  const gstStateName = (gstin, stateFallback) => {
+    const code = String(gstin || '').trim().slice(0, 2);
+    if (code === '27') return 'Maharashtra, Code : 27';
+    if (stateFallback && code) return `${stateFallback}, Code : ${code}`;
+    if (code) return `Code : ${code}`;
+    return stateFallback ? `${stateFallback}` : 'Maharashtra, Code : 27';
+  };
+
+  const partyName = vendor?.vendor_name || dept || (mode === 'IN_HOUSE' ? 'In-House Department' : 'Outsourced Vendor');
+  const partyAddr = [vendor?.address, vendor?.city, vendor?.state].filter(Boolean).join(', ')
+    || (mode === 'IN_HOUSE' ? 'In-House Shop Floor' : '—');
+  const partyGstin = vendor?.gst_number || '—';
+  const partyState = gstStateName(partyGstin, vendor?.state);
+  const sellerState = gstStateName(brand.gstin, 'Maharashtra');
+
+  const processLabel = isCoating
+    ? plain.coating_type || 'Surface Coating'
     : isRusting
-    ? mode === 'IN_HOUSE' ? 'RUSTING IN-HOUSE SLIP' : 'RUSTING JOB-WORK CHALLAN'
-    : mode === 'IN_HOUSE' ? 'HEAT TREAT IN-HOUSE SLIP' : 'HEAT TREAT CHALLAN';
+    ? plain.rusting_type || 'Rusting'
+    : 'Heat Treatment';
+
+  const htSteps = (plain.heatTreatments || [])
+    .filter((s) => s.enabled)
+    .map((s) => `${s.process_name}${s.temperature_c ? ` (${s.temperature_c}°C)` : ''}`)
+    .join(', ');
+
+  const natureText = isCoating
+    ? [plain.coating_type || 'Surface Coating', plain.coating_batch_no ? `Batch: ${plain.coating_batch_no}` : '', plain.coating_out_remarks || ''].filter(Boolean).join(' • ')
+    : isRusting
+    ? [plain.rusting_type || 'Rusting / Anti-Rust', plain.rusting_out_remarks || ''].filter(Boolean).join(' • ')
+    : [htSteps || 'Heat Treatment', `Sent: ${outQty} Nos | Recd: ${inQty} Nos | Bal: ${pendingQty} Nos`].filter(Boolean).join('\n');
+
+  const issueDateStr = fmtDate(sentAt || new Date());
+  const issueDateTimeStr = sentAt ? fmtDateTime(sentAt) : issueDateStr;
+  const hsnCode = plain.hsn_code || '8483';
+  const qtyVal = `${outQty.toFixed(2)} NOS`;
 
   const buffer = await buildPdfBuffer((doc) => {
-    drawHeader(doc, title, challanNo, sentAt);
+    const L = 32;
+    const R = 563;
+    const W = R - L; // 531
+    let y = 26;
 
-    drawSectionTitle(doc, 'Movement (IN / OUT) & Party Details');
-    drawKeyValueGrid(doc, [
-      ['Process Mode', mode === 'IN_HOUSE' ? 'IN-HOUSE DEPARTMENT' : 'OUTSOURCED VENDOR'],
-      ['Vendor / Dept', vendor?.vendor_name || dept || (mode === 'IN_HOUSE' ? 'In-House Shop' : 'Outsourced Vendor')],
-      ['Vendor GSTIN', vendor?.gst_number || '—'],
-      ['Contact', vendor?.contact_person || vendor?.mobile || '—'],
-      ['Job Card No', plain.route_card_no],
-      ['Part Name / No', `${plain.part_name} (${plain.part_number || '—'})`],
-      ['Material Grade', plain.material_grade || '—'],
-      ['RM Heat No', plain.rm_heat_number || '—'],
-      ['OUT Entry (Sent)', `${outQty} Nos on ${fmtDate(sentAt)}`],
-      ['IN Entry (Received)', inQty ? `${inQty} Nos on ${fmtDate(receivedAt)}` : 'Pending Return / Receipt'],
-      ['Pending Outside Qty', `${Math.max(0, Number(outQty || 0) - Number(inQty || 0))} Nos`],
-      ['Balance Status', Math.max(0, Number(outQty || 0) - Number(inQty || 0)) > 0 ? 'PENDING RETURN' : 'SETTLED'],
-    ]);
+    // Centered Title
+    doc.fillColor('#000000').font('Helvetica-Bold').fontSize(12)
+      .text('MATERIAL OUT', L, y, { width: W, align: 'center' });
+    y += 18;
 
-    if (isCoating) {
-      drawSectionTitle(doc, 'Surface Coating Specification');
-      drawKeyValueGrid(doc, [
-        ['Coating Type', plain.coating_type || '—'],
-        ['Batch No', plain.coating_batch_no || '—'],
-        ['OUT Remarks', plain.coating_out_remarks || '—'],
-        ['IN Remarks', plain.coating_in_remarks || '—'],
-      ]);
-    } else if (isRusting) {
-      drawSectionTitle(doc, 'Rusting Treatment Specification');
-      drawKeyValueGrid(doc, [
-        ['Rusting Type', plain.rusting_type || '—'],
-        ['Cost', fmtMoney(plain.rusting_cost)],
-        ['OUT Remarks', plain.rusting_out_remarks || '—'],
-        ['IN Remarks', plain.rusting_in_remarks || '—'],
-      ]);
-    } else {
-      drawSectionTitle(doc, 'Heat Treatment Specification');
-      const rows = (plain.heatTreatments || [])
-        .filter((s) => s.enabled)
-        .map((s) => [s.step_order, s.process_name, `${s.qty || plain.good_qty || 0} Pcs`, s.temperature_c || '—', s.status]);
-      drawSimpleTable(doc, ['Step', 'Sub-Process', 'Qty', 'Temp (°C)', 'Status'], rows, [45, 175, 85, 100, 110]);
+    const midX = L + 265;
+    const rightW = R - midX; // 266
+    const rHalf = midX + Math.round(rightW / 2);
+
+    const sellerH = 84;
+    const dispatchToH = 92;
+    const partyH = 92;
+    const topTotalH = sellerH + dispatchToH + partyH; // 268
+
+    // Outer Header Box & Vertical Divider
+    doc.rect(L, y, W, topTotalH).lineWidth(0.75).strokeColor('#334155').stroke();
+    doc.moveTo(midX, y).lineTo(midX, y + topTotalH).stroke();
+
+    // Left Box 1: Sender (Ultra Mode Engineering)
+    doc.fillColor('#000000').font('Helvetica-Bold').fontSize(8.8)
+      .text(String(brand.name || 'ULTRA MODE ENGINEERING').toUpperCase(), L + 6, y + 5, { width: 253 });
+    doc.font('Helvetica').fontSize(7.8)
+      .text(brand.address || '', L + 6, y + 18, { width: 253 })
+      .text(`GSTIN/UIN: ${brand.gstin || '—'}`, L + 6, y + 44, { width: 253 })
+      .text(`State Name : ${sellerState}`, L + 6, y + 55, { width: 253 })
+      .text(`E-Mail : ${brand.email || '—'}`, L + 6, y + 66, { width: 253 });
+
+    // Left Box 2: Dispatch To
+    const yDisp = y + sellerH;
+    doc.moveTo(L, yDisp).lineTo(midX, yDisp).stroke();
+    doc.font('Helvetica').fontSize(7.4).fillColor('#334155')
+      .text('Dispatch To', L + 6, yDisp + 4, { width: 253 });
+    doc.font('Helvetica-Bold').fontSize(8.6).fillColor('#000000')
+      .text(partyName, L + 6, yDisp + 15, { width: 253 });
+    doc.font('Helvetica').fontSize(7.8)
+      .text(partyAddr, L + 6, yDisp + 27, { width: 253, height: 34, ellipsis: true })
+      .text(`GSTIN/UIN   :  ${partyGstin}`, L + 6, yDisp + 64, { width: 253 })
+      .text(`State Name  :  ${partyState}`, L + 6, yDisp + 75, { width: 253 });
+
+    // Left Box 3: Party
+    const yParty = yDisp + dispatchToH;
+    doc.moveTo(L, yParty).lineTo(midX, yParty).stroke();
+    doc.font('Helvetica').fontSize(7.4).fillColor('#334155')
+      .text('Party', L + 6, yParty + 4, { width: 253 });
+    doc.font('Helvetica-Bold').fontSize(8.6).fillColor('#000000')
+      .text(partyName, L + 6, yParty + 15, { width: 253 });
+    doc.font('Helvetica').fontSize(7.8)
+      .text(partyAddr, L + 6, yParty + 27, { width: 253, height: 34, ellipsis: true })
+      .text(`GSTIN/UIN   :  ${partyGstin}`, L + 6, yParty + 64, { width: 253 })
+      .text(`State Name  :  ${partyState}`, L + 6, yParty + 75, { width: 253 });
+
+    // Right Column: 7 Ruled Meta Rows + Nature of Processing
+    const metaGrid = [
+      ['Challan No.', challanNo, 'Dated', issueDateStr],
+      ['Process Mode', mode === 'IN_HOUSE' ? 'IN-HOUSE' : 'OUTSOURCED', 'Mode/Terms of Payment', '—'],
+      ['Reference No. & Date.', `${plain.route_card_no} dt. ${issueDateStr}`, 'Other References', plain.rm_heat_number ? `Heat: ${plain.rm_heat_number}` : '—'],
+      ["Buyer's Order No.", plain.customer_po_no || plain.route_card_no || '—', 'Dated', fmtDate(plain.customer_po_date || sentAt || plain.created_at)],
+      ['Dispatch Doc No.', challanNo, 'Return Status', receivedAt ? `Recd ${inQty} (${fmtDate(receivedAt)})` : 'Pending Return'],
+      ['Dispatched through', mode === 'IN_HOUSE' ? 'Internal Bay' : 'Outsourced Dispatch', 'Destination', vendor?.city || 'Pune'],
+      ['Date & Time of Issue', issueDateTimeStr, 'Motor Vehicle No.', '—'],
+    ];
+
+    const metaRowH = 26;
+    metaGrid.forEach(([l1, v1, l2, v2], idx) => {
+      const ry = y + idx * metaRowH;
+      if (idx > 0) doc.moveTo(midX, ry).lineTo(R, ry).stroke();
+      doc.moveTo(rHalf, ry).lineTo(rHalf, ry + metaRowH).stroke();
+
+      doc.font('Helvetica').fontSize(7).fillColor('#334155')
+        .text(l1, midX + 5, ry + 3, { width: 124, lineBreak: false })
+        .text(l2, rHalf + 5, ry + 3, { width: 124, lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(7.2).fillColor('#000000')
+        .text(String(v1), midX + 5, ry + 13, { width: 124, height: 11, ellipsis: true })
+        .text(String(v2), rHalf + 5, ry + 13, { width: 124, height: 11, ellipsis: true });
+    });
+
+    const yNat = y + metaGrid.length * metaRowH; // y + 182
+    doc.moveTo(midX, yNat).lineTo(R, yNat).stroke();
+    doc.font('Helvetica').fontSize(7.2).fillColor('#334155')
+      .text('Nature of Processing', midX + 5, yNat + 4, { width: rightW - 10 });
+    doc.font('Helvetica').fontSize(7.8).fillColor('#000000')
+      .text(natureText, midX + 5, yNat + 16, { width: rightW - 10, height: topTotalH - (yNat - y) - 20 });
+
+    y += topTotalH;
+
+    // Items Table: Sl No. | Description of Goods | HSN/SAC | Part No. | Process | Quantity
+    const cols = [26, 225, 58, 66, 76, 80]; // sum = 531
+    const colX = cols.reduce((acc, w, i) => [...acc, (i === 0 ? L : acc[i - 1] + cols[i - 1])], []);
+    const tblHeaderH = 24;
+    const tblBodyH = 155;
+    const tblTotalH = 20;
+
+    doc.rect(L, y, W, tblHeaderH).stroke();
+    for (let i = 1; i < colX.length; i++) doc.moveTo(colX[i], y).lineTo(colX[i], y + tblHeaderH).stroke();
+
+    doc.font('Helvetica').fontSize(7.6).fillColor('#000000');
+    doc.text('Sl\nNo.', colX[0] + 2, y + 3, { width: cols[0] - 4, align: 'center' });
+    doc.text('Description of Goods', colX[1] + 4, y + 7, { width: cols[1] - 8, align: 'center' });
+    doc.text('HSN/SAC', colX[2] + 4, y + 7, { width: cols[2] - 8, align: 'center' });
+    doc.text('Part No.', colX[3] + 4, y + 7, { width: cols[3] - 8, align: 'center' });
+    doc.text('Process', colX[4] + 4, y + 7, { width: cols[4] - 8, align: 'center' });
+    doc.text('Quantity', colX[5] + 4, y + 7, { width: cols[5] - 8, align: 'center' });
+
+    y += tblHeaderH;
+
+    // Item Body Box
+    doc.rect(L, y, W, tblBodyH).stroke();
+    for (let i = 1; i < colX.length; i++) doc.moveTo(colX[i], y).lineTo(colX[i], y + tblBodyH).stroke();
+
+    doc.font('Helvetica').fontSize(8.5).fillColor('#000000')
+      .text('1', colX[0] + 4, y + 8, { width: cols[0] - 8, align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(8.8)
+      .text(plain.part_name || '—', colX[1] + 6, y + 8, { width: cols[1] - 12 });
+    const subLines = [
+      plain.part_name ? `Component of: ${plain.part_name}` : '',
+      plain.material_grade ? `Material Grade: ${plain.material_grade}` : '',
+      plain.rm_heat_number ? `Heat No: ${plain.rm_heat_number}` : '',
+      plain.drawing_no ? `Drg No: ${plain.drawing_no}` : '',
+    ].filter(Boolean).join('\n');
+    if (subLines) {
+      doc.font('Helvetica-Oblique').fontSize(7.6).fillColor('#334155')
+        .text(subLines, colX[1] + 12, y + 21, { width: cols[1] - 18 });
     }
+    doc.font('Helvetica').fontSize(8.2).fillColor('#000000')
+      .text(hsnCode, colX[2] + 4, y + 8, { width: cols[2] - 8, align: 'center' })
+      .text(plain.part_number || '', colX[3] + 4, y + 8, { width: cols[3] - 8, align: 'center' })
+      .text(processLabel, colX[4] + 4, y + 8, { width: cols[4] - 8, align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(8.6)
+      .text(qtyVal, colX[5] + 4, y + 8, { width: cols[5] - 8, align: 'right' });
 
-    doc.moveDown(2);
-    doc.font('Helvetica-Bold').fontSize(9)
-      .text('OUT Dispatched By: ___________________', 45, doc.y)
-      .text('IN Received By: ___________________', 310, doc.y - 11);
-    drawFooter(doc, mode === 'IN_HOUSE' ? 'Internal Process Movement Slip — CNC & VMC ERP' : 'Returnable Job-Work Challan — Not For Sale');
+    y += tblBodyH;
+
+    // Total Row
+    doc.rect(L, y, W, tblTotalH).stroke();
+    for (let i = 1; i < colX.length; i++) doc.moveTo(colX[i], y).lineTo(colX[i], y + tblTotalH).stroke();
+    doc.font('Helvetica').fontSize(8.2)
+      .text('Total', colX[1] + 4, y + 6, { width: cols[1] - 10, align: 'right' });
+    doc.font('Helvetica-Bold').fontSize(8.6)
+      .text(qtyVal, colX[5] + 4, y + 6, { width: cols[5] - 8, align: 'right' });
+
+    y += tblTotalH;
+
+    // E. & O.E + HSN/SAC Taxable Value Strip
+    doc.rect(L, y, W, 14).stroke();
+    doc.font('Helvetica-Oblique').fontSize(7.5).text('E. & O.E', L, y + 3, { width: W - 6, align: 'right' });
+    y += 14;
+
+    const taxSplitX = R - 80;
+    doc.rect(L, y, W, 22).stroke();
+    doc.moveTo(taxSplitX, y).lineTo(taxSplitX, y + 22).stroke();
+    doc.font('Helvetica').fontSize(7.6)
+      .text('HSN/SAC', L, y + 7, { width: taxSplitX - L, align: 'center' })
+      .text('Taxable\nValue', taxSplitX + 4, y + 2, { width: 72, align: 'center' });
+    y += 22;
+
+    doc.rect(L, y, W, 16).stroke();
+    doc.moveTo(taxSplitX, y).lineTo(taxSplitX, y + 16).stroke();
+    doc.font('Helvetica').fontSize(7.8)
+      .text(hsnCode, L + 6, y + 4, { width: 120 })
+      .text(outQty.toFixed(2), taxSplitX + 4, y + 4, { width: 70, align: 'right' });
+    y += 16;
+
+    doc.rect(L, y, W, 16).stroke();
+    doc.moveTo(taxSplitX, y).lineTo(taxSplitX, y + 16).stroke();
+    doc.font('Helvetica-Bold').fontSize(8)
+      .text('Total', L, y + 4, { width: taxSplitX - L - 6, align: 'right' })
+      .text(outQty.toFixed(2), taxSplitX + 4, y + 4, { width: 70, align: 'right' });
+    y += 16;
+
+    // Tax Amount (in words) : NIL + Signatory Box
+    const bottomH = 110;
+    doc.rect(L, y, W, bottomH).stroke();
+    doc.font('Helvetica').fontSize(8).text('Tax Amount (in words)  :  ', L + 6, y + 6, { continued: true });
+    doc.font('Helvetica-Bold').text('NIL');
+
+    const signBoxW = 240;
+    const signBoxH = 50;
+    const signX = R - signBoxW;
+    const signY = y + bottomH - signBoxH;
+    doc.rect(signX, signY, signBoxW, signBoxH).stroke();
+    doc.font('Helvetica-Bold').fontSize(8.2)
+      .text(`for ${String(brand.name || 'ULTRA MODE ENGINEERING').toUpperCase()}`, signX + 6, signY + 5, { width: signBoxW - 12, align: 'right' });
+    doc.font('Helvetica').fontSize(8)
+      .text('Authorised Signatory', signX + 6, signY + 35, { width: signBoxW - 12, align: 'right' });
+
+    y += bottomH + 6;
+    doc.font('Helvetica').fontSize(7.5).fillColor('#334155')
+      .text('This is a Computer Generated Document', L, y, { width: W, align: 'center' });
   });
 
-  return { filename: `JobWorkChallan-${challanNo}.pdf`, buffer };
+  return { filename: `Material-Out-${challanNo}.pdf`, buffer };
 }
 
 // ---------------------------------------------------------------------------
 // 4. Stage 8: Final Inspection & QC Traceability Certificate PDF
 // ---------------------------------------------------------------------------
 async function generateQcCertificatePdf(routeCardId) {
-  const trace = await routeCardService.getTraceability(routeCardId);
+  const [trace, card] = await Promise.all([
+    routeCardService.getTraceability(routeCardId),
+    routeCardService.getRouteCardById(routeCardId),
+  ]);
+  const plain = card.get ? card.get({ plain: true }) : card;
+
+  const fmtRunMins = (mins, startedAt, endedAt) => {
+    if (startedAt && endedAt) {
+      const sec = Math.max(0, Math.floor((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000));
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      return `${h}h ${m}m ${s}s`;
+    }
+    const mVal = Number(mins || 0);
+    if (!mVal) return '0m';
+    const h = Math.floor(mVal / 60);
+    const m = Math.round(mVal % 60);
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  };
 
   const buffer = await buildPdfBuffer((doc) => {
     drawHeader(
@@ -827,6 +1029,78 @@ async function generateQcCertificatePdf(routeCardId) {
       ['Accepted Good Qty', `${trace.part.good_qty} Nos`],
       ['Rejected Qty', `${trace.part.rejected_qty} Nos`],
     ]);
+
+    drawSectionTitle(doc, 'CNC / VMC Machining & Run Time Summary');
+    const opLogs = (plain.operationLogs || []).map((op) => [
+      op.stage === 'CNC_QC' ? 'CNC' : op.stage === 'VMC_QC' ? 'VMC' : op.stage,
+      op.machine_name || '—',
+      op.operator_name || '—',
+      op.program_no || '—',
+      fmtRunMins(op.run_time_mins, op.started_at, op.ended_at),
+      `${op.input_qty ?? plain.quantity} -> ${op.output_qty ?? 0}`,
+      op.status || '—',
+    ]);
+    if (!opLogs.length) {
+      if (plain.cnc_required !== false) {
+        opLogs.push([
+          'CNC',
+          plain.cncMachine?.name || '—',
+          plain.cncOperator?.full_name || '—',
+          plain.cnc_program_no || '—',
+          fmtRunMins(plain.cnc_run_time_mins, plain.cnc_started_at, plain.cnc_completed_at),
+          `${plain.quantity || 0} -> ${plain.cnc_output_qty || 0}`,
+          plain.cnc_status || 'PENDING',
+        ]);
+      }
+      if (plain.vmc_required !== false) {
+        opLogs.push([
+          'VMC',
+          plain.vmcMachine?.name || '—',
+          plain.vmcOperator?.full_name || '—',
+          plain.vmc_program_no || '—',
+          fmtRunMins(plain.vmc_run_time_mins, plain.vmc_started_at, plain.vmc_completed_at),
+          `${plain.cnc_output_qty || plain.quantity || 0} -> ${plain.vmc_output_qty || 0}`,
+          plain.vmc_status || 'PENDING',
+        ]);
+      }
+    }
+    drawSimpleTable(
+      doc,
+      ['Process', 'Machine', 'Operator', 'Program', 'Run Time', 'Qty (In->Out)', 'Status'],
+      opLogs.length ? opLogs : [['Machining', '—', '—', '—', '0m', '—', 'SKIPPED']],
+      [55, 95, 85, 65, 70, 75, 70]
+    );
+
+    drawSectionTitle(doc, 'Heat Treatment Selected Processes');
+    if (plain.heat_treatment_required === false) {
+      drawKeyValueGrid(doc, [['Heat Treatment', 'Not Required / Skipped']]);
+    } else {
+      drawKeyValueGrid(doc, [
+        ['Mode / Party', `${plain.heat_treatment_mode || 'IN_HOUSE'} — ${plain.heatTreatmentVendor?.vendor_name || plain.heat_treatment_department || 'In-House'}`],
+        ['Challan / Cert No', `${plain.heat_treatment_challan_no || '—'} / ${plain.heat_treatment_cert_no || '—'}`],
+        ['Sent OUT / Recv IN', `${plain.heat_treatment_out_qty || 0} Nos / ${plain.heat_treatment_in_qty || 0} Nos`],
+        ['HT Status', plain.heat_treatment_status || 'PENDING'],
+      ]);
+      const htRows = (plain.heatTreatments || [])
+        .filter((s) => s.enabled !== false)
+        .sort((a, b) => a.step_order - b.step_order)
+        .map((s) => [
+          `#${s.step_order}`,
+          s.process_name,
+          s.temperature_c ? `${s.temperature_c} °C` : '—',
+          s.target_hardness || s.actual_hardness ? `${s.target_hardness || '—'} / ${s.actual_hardness || '—'}` : '—',
+          `${s.qty ?? plain.good_qty ?? 0} Nos`,
+          s.status || 'PENDING',
+        ]);
+      if (htRows.length) {
+        drawSimpleTable(
+          doc,
+          ['Step', 'Selected Process', 'Temp (°C)', 'Hardness (Tgt/Act)', 'Qty', 'Status'],
+          htRows,
+          [40, 145, 75, 115, 65, 75]
+        );
+      }
+    }
 
     drawSectionTitle(doc, 'Quality Gate Verification History');
     const rows = (trace.quality_gates || []).map((q) => [
@@ -859,56 +1133,225 @@ async function generateQcCertificatePdf(routeCardId) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Stage 10: Packing List, Delivery Challan & Gate Pass PDF
+// 5. Stage 10: Delivery Note / Packing List & Gate Pass PDF (Tally Format)
 // ---------------------------------------------------------------------------
 async function generateDispatchPackPdf(routeCardId) {
   const card = await routeCardService.getRouteCardById(routeCardId);
   const plain = card.get({ plain: true });
+  const brand = getCompanyBranding();
+
+  const gstStateName = (gstin) => {
+    const code = String(gstin || '').trim().slice(0, 2);
+    if (code === '27') return 'Maharashtra, Code : 27';
+    if (code) return `Code : ${code}`;
+    return 'Maharashtra, Code : 27';
+  };
+
+  const custName = plain.customer?.company_name || plain.customer_name || '—';
+  const custAddr = plain.customer?.address || '—';
+  const custGstin = plain.customer?.gst_number || '—';
+  const custState = gstStateName(custGstin);
+  const sellerState = gstStateName(brand.gstin);
+
+  const deliveryNo = plain.challan_no || `DC-${plain.route_card_no}`;
+  const deliveryDate = fmtDate(plain.dispatched_at || new Date());
+  const qtyVal = `${Number(plain.good_qty || plain.quantity || 0).toFixed(2)} NOS`;
 
   const buffer = await buildPdfBuffer((doc) => {
-    drawHeader(
-      doc,
-      'DELIVERY CHALLAN / PACKING',
-      plain.challan_no || `DC-${plain.route_card_no}`,
-      plain.dispatched_at || new Date()
-    );
+    const L = 32;
+    const R = 563;
+    const W = R - L; // 531
+    let y = 26;
 
-    drawSectionTitle(doc, 'Dispatch & Transport Reference');
-    drawKeyValueGrid(doc, [
-      ['Customer', plain.customer?.company_name || plain.customer_name],
-      ['Delivery Address', plain.customer?.address || '—'],
-      ['Customer PO No', plain.customer_po_no || '—'],
-      ['Job Card No', plain.route_card_no],
-      ['Packing List No', plain.packing_list_no || '—'],
-      ['Gate Pass No', plain.gate_pass_no || '—'],
-      ['GST Invoice No', plain.invoice_no || '—'],
-      ['Transporter / Vehicle', `${plain.transporter_name || '—'} / ${plain.vehicle_no || '—'}`],
-    ]);
+    // Centered Document Title
+    doc.fillColor('#000000').font('Helvetica-Bold').fontSize(12)
+      .text('DELIVERY NOTE', L, y, { width: W, align: 'center' });
+    y += 18;
 
-    drawSectionTitle(doc, 'Packed Items & Traceability');
-    drawSimpleTable(
-      doc,
-      ['Part Name', 'Part No', 'Heat No', 'Serial Range', 'Qty Dispatched'],
-      [[
-        plain.part_name,
-        plain.part_number || '—',
-        plain.rm_heat_number || '—',
-        plain.marking_serial_from ? `${plain.marking_serial_from}..${plain.marking_serial_to}` : '—',
-        `${plain.good_qty || plain.quantity} Nos`,
-      ]],
-      [150, 90, 95, 110, 70]
-    );
+    // Top Split Header: Left (Seller + Consignee + Buyer) | Right (Delivery Note Meta)
+    const midX = L + 265;
+    const rightW = R - midX; // 266
+    const rHalf = midX + Math.round(rightW / 2);
 
-    doc.moveDown(2);
-    doc.font('Helvetica-Bold').fontSize(9)
-      .text('Dispatched By: ___________________', 45, doc.y)
-      .text('Security Gate Pass: ___________________', 220, doc.y - 11)
-      .text('Receiver Sign: ___________________', 400, doc.y - 11);
+    const sellerH = 84;
+    const consigneeH = 92;
+    const buyerH = 92;
+    const topTotalH = sellerH + consigneeH + buyerH; // 268
 
-    drawFooter(doc);
+    // Outer border & vertical divider
+    doc.rect(L, y, W, topTotalH).lineWidth(0.75).strokeColor('#334155').stroke();
+    doc.moveTo(midX, y).lineTo(midX, y + topTotalH).stroke();
+
+    // Left Column: 1. Seller Box
+    doc.fillColor('#000000').font('Helvetica-Bold').fontSize(8.8)
+      .text(String(brand.name || 'ULTRA MODE ENGINEERING').toUpperCase(), L + 6, y + 5, { width: 253 });
+    doc.font('Helvetica').fontSize(7.8)
+      .text(brand.address || '', L + 6, y + 18, { width: 253 })
+      .text(`GSTIN/UIN: ${brand.gstin || '—'}`, L + 6, y + 44, { width: 253 })
+      .text(`State Name : ${sellerState}`, L + 6, y + 55, { width: 253 })
+      .text(`E-Mail : ${brand.email || '—'}`, L + 6, y + 66, { width: 253 });
+
+    // Divider below Seller
+    const yCons = y + sellerH;
+    doc.moveTo(L, yCons).lineTo(midX, yCons).stroke();
+
+    // Left Column: 2. Consignee (Ship to)
+    doc.font('Helvetica').fontSize(7.4).fillColor('#334155')
+      .text('Consignee (Ship to)', L + 6, yCons + 4, { width: 253 });
+    doc.font('Helvetica-Bold').fontSize(8.6).fillColor('#000000')
+      .text(custName, L + 6, yCons + 15, { width: 253 });
+    doc.font('Helvetica').fontSize(7.8)
+      .text(custAddr, L + 6, yCons + 27, { width: 253, height: 34, ellipsis: true })
+      .text(`GSTIN/UIN   :  ${custGstin}`, L + 6, yCons + 64, { width: 253 })
+      .text(`State Name  :  ${custState}`, L + 6, yCons + 75, { width: 253 });
+
+    // Divider below Consignee
+    const yBuy = yCons + consigneeH;
+    doc.moveTo(L, yBuy).lineTo(midX, yBuy).stroke();
+
+    // Left Column: 3. Buyer (Bill to)
+    doc.font('Helvetica').fontSize(7.4).fillColor('#334155')
+      .text('Buyer (Bill to)', L + 6, yBuy + 4, { width: 253 });
+    doc.font('Helvetica-Bold').fontSize(8.6).fillColor('#000000')
+      .text(custName, L + 6, yBuy + 15, { width: 253 });
+    doc.font('Helvetica').fontSize(7.8)
+      .text(custAddr, L + 6, yBuy + 27, { width: 253, height: 34, ellipsis: true })
+      .text(`GSTIN/UIN   :  ${custGstin}`, L + 6, yBuy + 64, { width: 253 })
+      .text(`State Name  :  ${custState}`, L + 6, yBuy + 75, { width: 253 });
+
+    // Right Column: 6 Ruled Meta Rows + Terms of Delivery
+    const metaGrid = [
+      ['Delivery Note No.', deliveryNo, 'Dated', deliveryDate],
+      ['Job Card No.', plain.route_card_no || '—', 'Mode/Terms of Payment', '—'],
+      ['Reference No. & Date.', plain.quote_no || '—', 'Other References', plain.rm_heat_number ? `Heat: ${plain.rm_heat_number}` : '—'],
+      ["Buyer's Order No.", plain.customer_po_no || '—', 'Dated', plain.customer_po_date ? fmtDate(plain.customer_po_date) : '—'],
+      ['Dispatch Doc No.', plain.gate_pass_no || plain.packing_list_no || '—', 'Invoice No.', plain.invoice_no || '—'],
+      ['Dispatched through', [plain.transporter_name, plain.vehicle_no].filter(Boolean).join(' / ') || '—', 'Destination', '—'],
+    ];
+
+    const metaRowH = 28;
+    metaGrid.forEach(([l1, v1, l2, v2], idx) => {
+      const ry = y + idx * metaRowH;
+      if (idx > 0) doc.moveTo(midX, ry).lineTo(R, ry).stroke();
+      doc.moveTo(rHalf, ry).lineTo(rHalf, ry + metaRowH).stroke();
+
+      doc.font('Helvetica').fontSize(7.2).fillColor('#334155')
+        .text(l1, midX + 5, ry + 3, { width: 124, lineBreak: false })
+        .text(l2, rHalf + 5, ry + 3, { width: 124, lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(8.2).fillColor('#000000')
+        .text(String(v1), midX + 5, ry + 14, { width: 124, lineBreak: false, ellipsis: true })
+        .text(String(v2), rHalf + 5, ry + 14, { width: 124, lineBreak: false, ellipsis: true });
+    });
+
+    const yTerms = y + metaGrid.length * metaRowH;
+    doc.moveTo(midX, yTerms).lineTo(R, yTerms).stroke();
+    doc.font('Helvetica').fontSize(7.4).fillColor('#334155')
+      .text('Terms of Delivery', midX + 5, yTerms + 4, { width: rightW - 10 });
+    const termsText = [
+      plain.marking_serial_from ? `Serials: ${plain.marking_serial_from} to ${plain.marking_serial_to}` : '',
+      plain.final_inspection_cert_no ? `Final QC Cert: ${plain.final_inspection_cert_no}` : '',
+    ].filter(Boolean).join(' | ');
+    if (termsText) {
+      doc.font('Helvetica').fontSize(7.8).fillColor('#000000')
+        .text(termsText, midX + 5, yTerms + 16, { width: rightW - 10 });
+    }
+
+    y += topTotalH;
+
+    // Goods Table (Sl No. | Description of Goods | HSN/SAC | Part No. | Quantity)
+    const cols = [28, 273, 72, 78, 80]; // sum = 531
+    const colX = [L];
+    for (let i = 0; i < cols.length - 1; i++) colX.push(colX[i] + cols[i]);
+
+    const tblHeadH = 22;
+    const tblBodyH = 195;
+    const tblTotalH = 20;
+
+    // Header Row
+    doc.rect(L, y, W, tblHeadH).stroke();
+    for (let i = 1; i < colX.length; i++) doc.moveTo(colX[i], y).lineTo(colX[i], y + tblHeadH).stroke();
+    const headers = ['Sl\nNo.', 'Description of Goods', 'HSN/SAC', 'Part No.', 'Quantity'];
+    headers.forEach((h, i) => {
+      doc.font('Helvetica').fontSize(7.6).fillColor('#000000')
+        .text(h, colX[i] + 4, i === 0 ? y + 2 : y + 7, { width: cols[i] - 8, align: i === 1 ? 'center' : 'center' });
+    });
+    y += tblHeadH;
+
+    // Body Box
+    doc.rect(L, y, W, tblBodyH).stroke();
+    for (let i = 1; i < colX.length; i++) doc.moveTo(colX[i], y).lineTo(colX[i], y + tblBodyH).stroke();
+
+    doc.font('Helvetica').fontSize(8.5).fillColor('#000000')
+      .text('1', colX[0] + 4, y + 8, { width: cols[0] - 8, align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(8.8)
+      .text(plain.part_name || '—', colX[1] + 6, y + 8, { width: cols[1] - 12 });
+    const subDesc = [plain.material_grade ? `Grade: ${plain.material_grade}` : '', plain.drawing_no ? `Drg: ${plain.drawing_no}` : ''].filter(Boolean).join(' • ');
+    if (subDesc) {
+      doc.font('Helvetica-Oblique').fontSize(7.8).fillColor('#334155')
+        .text(subDesc, colX[1] + 10, y + 21, { width: cols[1] - 16 });
+    }
+    doc.font('Helvetica').fontSize(8.2).fillColor('#000000')
+      .text(plain.hsn_code || '', colX[2] + 4, y + 8, { width: cols[2] - 8, align: 'center' })
+      .text(plain.part_number || '', colX[3] + 4, y + 8, { width: cols[3] - 8, align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(8.6)
+      .text(qtyVal, colX[4] + 4, y + 8, { width: cols[4] - 8, align: 'right' });
+
+    y += tblBodyH;
+
+    // Total Row
+    doc.rect(L, y, W, tblTotalH).stroke();
+    for (let i = 1; i < colX.length; i++) doc.moveTo(colX[i], y).lineTo(colX[i], y + tblTotalH).stroke();
+    doc.font('Helvetica').fontSize(8.2)
+      .text('Total', colX[1] + 4, y + 6, { width: cols[1] - 10, align: 'right' });
+    doc.font('Helvetica-Bold').fontSize(8.6)
+      .text(qtyVal, colX[4] + 4, y + 6, { width: cols[4] - 8, align: 'right' });
+
+    y += tblTotalH;
+
+    // E. & O.E + HSN/SAC Taxable Value Strip
+    doc.rect(L, y, W, 14).stroke();
+    doc.font('Helvetica-Oblique').fontSize(7.5).text('E. & O.E', L, y + 3, { width: W - 6, align: 'right' });
+    y += 14;
+
+    const taxSplitX = R - 80;
+    doc.rect(L, y, W, 22).stroke();
+    doc.moveTo(taxSplitX, y).lineTo(taxSplitX, y + 22).stroke();
+    doc.font('Helvetica').fontSize(7.6)
+      .text('HSN/SAC', L, y + 7, { width: taxSplitX - L, align: 'center' })
+      .text('Taxable\nValue', taxSplitX + 4, y + 2, { width: 72, align: 'center' });
+    y += 22;
+
+    doc.rect(L, y, W, 16).stroke();
+    doc.moveTo(taxSplitX, y).lineTo(taxSplitX, y + 16).stroke();
+    doc.font('Helvetica-Bold').fontSize(8)
+      .text('Total', L, y + 4, { width: taxSplitX - L - 6, align: 'right' });
+    y += 16;
+
+    // Tax Amount (in words) : NIL + Declaration space
+    const taxWordsH = 68;
+    doc.rect(L, y, W, taxWordsH).stroke();
+    doc.font('Helvetica').fontSize(8).text('Tax Amount (in words)  :  ', L + 6, y + 6, { continued: true });
+    doc.font('Helvetica-Bold').text('NIL');
+    y += taxWordsH;
+
+    // Bottom Sign-Off Split Box
+    const signH = 54;
+    const signMid = L + Math.round(W / 2) - 20;
+    doc.rect(L, y, W, signH).stroke();
+    doc.moveTo(signMid, y).lineTo(signMid, y + signH).stroke();
+    doc.font('Helvetica').fontSize(8)
+      .text('Recd. in Good Condition', L + 6, y + 6, { width: signMid - L - 12 });
+    doc.font('Helvetica-Bold').fontSize(8.2)
+      .text(`for ${String(brand.name || 'ULTRA MODE ENGINEERING').toUpperCase()}`, signMid + 6, y + 6, { width: R - signMid - 12, align: 'right' });
+    doc.font('Helvetica').fontSize(8)
+      .text('Authorised Signatory', signMid + 6, y + 38, { width: R - signMid - 12, align: 'right' });
+    y += signH + 6;
+
+    doc.font('Helvetica').fontSize(7.5).fillColor('#334155')
+      .text('This is a Computer Generated Document', L, y, { width: W, align: 'center' });
   });
 
-  return { filename: `Dispatch-${plain.challan_no || plain.route_card_no}.pdf`, buffer };
+  return { filename: `Delivery-Note-${deliveryNo}.pdf`, buffer };
 }
 
 // ---------------------------------------------------------------------------

@@ -231,7 +231,8 @@ async function listRouteCards(filters = {}, user = null) {
         model: RouteCardHeatTreatment,
         as: 'heatTreatments',
         attributes: ['id', 'step_order', 'process_name', 'status', 'qty', 'enabled'],
-        required: false,
+        separate: true,
+        order: [['step_order', 'ASC']],
       },
       { model: VendorMaster, as: 'heatTreatmentVendor', attributes: ['id', 'vendor_name'], required: false },
       { model: VendorMaster, as: 'rustingVendor', attributes: ['id', 'vendor_name'], required: false },
@@ -243,15 +244,12 @@ async function listRouteCards(filters = {}, user = null) {
         model: RouteCardOperationLog,
         as: 'operationLogs',
         attributes: ['id', 'stage', 'run_no', 'is_rework', 'machine_id', 'machine_name', 'operator_name', 'status', 'started_at', 'ended_at', 'run_time_mins'],
-        required: false,
+        separate: true,
+        order: [['id', 'ASC']],
       },
       { model: User, as: 'dispatchOperator', attributes: ['id', 'full_name', 'username'], required: false },
     ],
-    order: [
-      ['id', 'DESC'],
-      [{ model: RouteCardHeatTreatment, as: 'heatTreatments' }, 'step_order', 'ASC'],
-      [{ model: RouteCardOperationLog, as: 'operationLogs' }, 'id', 'ASC'],
-    ],
+    order: [['id', 'DESC']],
   });
 }
 
@@ -273,26 +271,19 @@ async function getRouteCardById(id, transaction = null) {
       { model: User, as: 'vmcOperator', attributes: ['id', 'full_name', 'username'], required: false },
       { model: User, as: 'dispatchOperator', attributes: ['id', 'full_name', 'username'], required: false },
       { model: Invoice, as: 'primaryInvoice', required: false },
-      { model: RouteCardAttachment, as: 'attachments', required: false },
-      { model: RouteCardHeatTreatment, as: 'heatTreatments', required: false },
-      { model: RouteCardOperationLog, as: 'operationLogs', required: false },
-      { model: RouteCardQCLog, as: 'qcLogs', required: false },
-      { model: RouteCardScrapLog, as: 'scrapLogs', required: false },
-      { model: RouteCardStageLog, as: 'stageLogs', required: false },
+      { model: RouteCardAttachment, as: 'attachments', separate: true, order: [['id', 'ASC']] },
+      { model: RouteCardHeatTreatment, as: 'heatTreatments', separate: true, order: [['step_order', 'ASC']] },
+      { model: RouteCardOperationLog, as: 'operationLogs', separate: true, order: [['id', 'ASC']] },
+      { model: RouteCardQCLog, as: 'qcLogs', separate: true, order: [['id', 'DESC']] },
+      { model: RouteCardScrapLog, as: 'scrapLogs', separate: true, order: [['id', 'DESC']] },
+      { model: RouteCardStageLog, as: 'stageLogs', separate: true, order: [['id', 'DESC']] },
       {
         model: RouteCardProcessMovement,
         as: 'processMovements',
         include: [{ model: VendorMaster, as: 'vendor', attributes: ['id', 'vendor_name'], required: false }],
-        required: false,
+        separate: true,
+        order: [['id', 'DESC']],
       },
-    ],
-    order: [
-      [{ model: RouteCardHeatTreatment, as: 'heatTreatments' }, 'step_order', 'ASC'],
-      [{ model: RouteCardOperationLog, as: 'operationLogs' }, 'id', 'ASC'],
-      [{ model: RouteCardQCLog, as: 'qcLogs' }, 'id', 'DESC'],
-      [{ model: RouteCardScrapLog, as: 'scrapLogs' }, 'id', 'DESC'],
-      [{ model: RouteCardStageLog, as: 'stageLogs' }, 'id', 'DESC'],
-      [{ model: RouteCardProcessMovement, as: 'processMovements' }, 'id', 'DESC'],
     ],
     transaction,
   });
@@ -1880,6 +1871,21 @@ async function performStageAction(id, payload, user) {
         }
         updates.status = 'ACTIVE';
         break;
+
+      case 'UPDATE_CUSTOM_STEP': {
+        const uid = String(payload.step_uid || '').trim();
+        const state = ['PENDING', 'IN_PROGRESS', 'DONE', 'PASSED'].includes(String(payload.step_state || '').toUpperCase())
+          ? String(payload.step_state).toUpperCase()
+          : 'PENDING';
+        if (!uid) {
+          const err = new Error('step_uid is required');
+          err.statusCode = 400;
+          throw err;
+        }
+        const label = String(payload.step_label || payload.step_stage || uid).trim();
+        autoNotes = `[CUSTOM_STEP:${uid}:${state}] ${label} -> ${state}`;
+        break;
+      }
 
       default: {
         const err = new Error(`Unsupported stage action: ${action}`);

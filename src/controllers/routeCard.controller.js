@@ -137,19 +137,59 @@ exports.recordProcessMovement = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data });
 });
 
+/**
+ * Extract text from a PDF buffer using pdf-parse, with an optional OCR fallback
+ * (pdf-to-img + tesseract.js) for image-based or scanned PDFs.
+ */
+async function extractPdfTextWithOcr(buffer, useOcrFallback = false) {
+  let text = '';
+  try {
+    const pdfParse = require('pdf-parse');
+    if (typeof pdfParse === 'function') {
+      const parsed = await pdfParse(buffer);
+      text = String(parsed?.text || '');
+    } else if (pdfParse && typeof pdfParse.PDFParse === 'function') {
+      const parser = new pdfParse.PDFParse({ data: buffer });
+      const parsed = await parser.getText();
+      text = String(parsed?.text || '');
+    }
+  } catch (_) {
+    text = '';
+  }
+
+  if (!useOcrFallback || text.trim().length >= 20) {
+    return { text, ocrUsed: false };
+  }
+
+  // Fallback to OCR for scanned / image-based PDFs
+  let worker = null;
+  try {
+    const { pdf } = await import('pdf-to-img');
+    const { createWorker } = require('tesseract.js');
+    worker = await createWorker('eng');
+    const document = await pdf(buffer, { scale: 2 });
+    const chunks = [];
+    let pageCount = 0;
+    for await (const imageBuffer of document) {
+      pageCount += 1;
+      const { data } = await worker.recognize(imageBuffer);
+      if (data?.text) chunks.push(data.text);
+      if (pageCount >= 3) break;
+    }
+    return { text: chunks.join('\n'), ocrUsed: true };
+  } catch (_) {
+    return { text, ocrUsed: false };
+  } finally {
+    if (worker) {
+      try { await worker.terminate(); } catch (_) {}
+    }
+  }
+}
+
 exports.parseLabReport = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Please upload a Lab Report PDF file.' });
-    let text = '';
-    try {
-      const pdfParse = require('pdf-parse');
-      if (typeof pdfParse === 'function') {
-        const parsed = await pdfParse(req.file.buffer);
-        text = String(parsed?.text || '');
-      }
-    } catch (_) {
-      text = '';
-    }
+    const { text } = await extractPdfTextWithOcr(req.file.buffer, false);
 
     const tcMatch = text.match(/TC\s*No\.?\s*[:\-]?\s*([A-Za-z0-9\-\/]+)/i);
     const tc_no = tcMatch ? tcMatch[1].trim() : '';
@@ -199,23 +239,10 @@ exports.parseLabReport = async (req, res) => {
 exports.parseCmmReport = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Please upload a CMM Inspection Report PDF file.' });
-    let text = '';
-    try {
-      const pdfParse = require('pdf-parse');
-      if (typeof pdfParse === 'function') {
-        const parsed = await pdfParse(req.file.buffer);
-        text = String(parsed?.text || '');
-      } else if (pdfParse && typeof pdfParse.PDFParse === 'function') {
-        const parser = new pdfParse.PDFParse({ data: req.file.buffer });
-        const parsed = await parser.getText();
-        text = String(parsed?.text || '');
-      }
-    } catch (_) {
-      text = '';
-    }
+    const { text, ocrUsed } = await extractPdfTextWithOcr(req.file.buffer, true);
 
     const allMatch = text.match(/All\s*Characteristics\s*[:\-\.\s]*(\d+)/i);
-    const inTolMatch = text.match(/In\s*Tolerance\s*[:\-\.\s]*(\d+)/i);
+    const inTolMatch = text.match(/(?:in|ln|1n)\s*Tolerance\s*[:\-\.\s]*(\d+)/i);
     const outTolMatch = text.match(/Out\s*of\s*tolerance\s*[:\-\.\s]*(\d+)/i);
     const planMatch = text.match(/Plan\s*Name\s*[:\-]?\s*([^\n\r]+)/i);
 
@@ -230,6 +257,7 @@ exports.parseCmmReport = async (req, res) => {
     return res.json({
       success: true,
       passed,
+      ocrUsed,
       allCharacteristics,
       inTolerance,
       outOfTolerance,
