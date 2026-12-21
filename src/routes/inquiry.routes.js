@@ -62,5 +62,6 @@ router.patch('/:id/status', authorize('inquiries.edit', 'quotation.edit'), inqui
 router.patch('/:id/approve', authorize('inquiries.approve', 'quotation.approve'), inquiryController.approveInquiry);
 router.patch('/:id/close', authorize('inquiries.edit'), inquiryController.closeInquiry);
 router.post('/:id/send-quotation', authorize('quotation.create', 'quotation.edit'), inquiryController.sendQuotationEmail);
+router.delete('/:id', authorize('inquiries.delete', 'quotation.delete'), inquiryController.deleteInquiry);
 
 module.exports = router;

@@ -18,6 +18,7 @@ const {
   Inquiry,
   Estimation,
   Invoice,
+  InvoiceRouteCard,
 } = require('../models');
 const {
   ROUTE_CARD_STAGES,
@@ -1478,23 +1479,160 @@ async function performStageAction(id, payload, user) {
       }
 
       case 'SET_PROCESS_SEQUENCE': {
-        if (!['QUOTE_PO', 'RM_QC'].includes(card.current_stage)) {
-          const err = new Error('Process order can be changed only before the first process stage starts.');
+        const isAdmin = isAdminUser(user);
+        if (['COMPLETED', 'SCRAPPED'].includes(card.status)) {
+          const err = new Error(`Cannot change process order on ${card.status} Job Card.`);
           err.statusCode = 400;
           throw err;
         }
-        const started = ['heat_treatment_status', 'rusting_status', 'cnc_status', 'vmc_status', 'coating_status'].some(
-          (field) => card[field] && !['PENDING', 'SKIPPED'].includes(card[field])
-        );
-        if (started) {
-          const err = new Error('Process order cannot be changed after a process stage has started.');
-          err.statusCode = 400;
-          throw err;
+        if (!isAdmin) {
+          if (!['QUOTE_PO', 'RM_QC'].includes(card.current_stage)) {
+            const err = new Error('Process order can be changed only before the first process stage starts.');
+            err.statusCode = 400;
+            throw err;
+          }
+          const started = ['heat_treatment_status', 'rusting_status', 'cnc_status', 'vmc_status', 'coating_status'].some(
+            (field) => card[field] && !['PENDING', 'SKIPPED'].includes(card[field])
+          );
+          if (started) {
+            const err = new Error('Process order cannot be changed after a process stage has started.');
+            err.statusCode = 400;
+            throw err;
+          }
         }
         const sequence = parseProcessSequence(payload.process_sequence);
         updates.process_sequence = sequence;
         const shown = sequence || ['HEAT_TREATMENT', 'RUSTING', 'CNC_QC', 'VMC_QC', 'COATING'];
-        autoNotes = autoNotes || `Process order set: ${shown.join(' → ')}`;
+        autoNotes = autoNotes || `Process order updated${isAdmin ? ' by Admin' : ''}: ${shown.join(' → ')}`;
+        break;
+      }
+
+      case 'UPDATE_PROCESS_FLOW': {
+        if (!isAdminUser(user)) {
+          const err = new Error('Access denied: Only Admin can edit the Process Flow after Job Card creation.');
+          err.statusCode = 403;
+          throw err;
+        }
+        if (['COMPLETED', 'SCRAPPED'].includes(card.status)) {
+          const err = new Error(`Cannot edit Process Flow on ${card.status} Job Card.`);
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const { normalizeProcessSteps, normalizeProcessSequence } = require('./inquiry.service');
+        const steps = normalizeProcessSteps(payload.steps, payload);
+        if (steps.length === 0) {
+          const err = new Error('Please keep at least one manufacturing process step in the flow.');
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const firstOf = (stage) => steps.find((s) => s.stage === stage) || null;
+        const htStep = firstOf('HEAT_TREATMENT');
+        const rustStep = firstOf('RUSTING');
+        const cncStep = firstOf('CNC_QC');
+        const vmcStep = firstOf('VMC_QC');
+        const coatStep = firstOf('COATING');
+        const seqArray = normalizeProcessSequence(steps.map((s) => s.stage));
+
+        // Sync core stage flags & metadata safely (never wipe COMPLETED / IN_PROGRESS / OUT_SENT statuses)
+        updates.heat_treatment_required = Boolean(htStep);
+        if (htStep) {
+          updates.heat_treatment_mode = htStep.mode || card.heat_treatment_mode || 'IN_HOUSE';
+          updates.heat_treatment_vendor_id = htStep.vendor_id || null;
+          updates.heat_treatment_department = htStep.department || null;
+          if (card.heat_treatment_status === 'SKIPPED') {
+            updates.heat_treatment_status = 'PENDING';
+            await RouteCardHeatTreatment.update(
+              { enabled: true, status: 'PENDING' },
+              { where: { route_card_id: card.id, status: 'SKIPPED' }, transaction }
+            );
+          }
+        } else if (card.heat_treatment_status === 'PENDING') {
+          updates.heat_treatment_status = 'SKIPPED';
+          await RouteCardHeatTreatment.update(
+            { enabled: false, status: 'SKIPPED' },
+            { where: { route_card_id: card.id, status: 'PENDING' }, transaction }
+          );
+        }
+
+        updates.rusting_required = Boolean(rustStep);
+        if (rustStep) {
+          updates.rusting_type = rustStep.sub_type || card.rusting_type || 'Anti-Rust Oil Dip';
+          updates.rusting_mode = rustStep.mode || card.rusting_mode || 'IN_HOUSE';
+          updates.rusting_vendor_id = rustStep.vendor_id || null;
+          updates.rusting_department = rustStep.department || null;
+          if (card.rusting_status === 'SKIPPED') updates.rusting_status = 'PENDING';
+        } else if (card.rusting_status === 'PENDING') {
+          updates.rusting_status = 'SKIPPED';
+        }
+
+        updates.cnc_required = Boolean(cncStep);
+        if (cncStep && card.cnc_status === 'SKIPPED') updates.cnc_status = 'PENDING';
+        if (!cncStep && card.cnc_status === 'PENDING') updates.cnc_status = 'SKIPPED';
+
+        updates.vmc_required = Boolean(vmcStep);
+        if (vmcStep && card.vmc_status === 'SKIPPED') updates.vmc_status = 'PENDING';
+        if (!vmcStep && card.vmc_status === 'PENDING') updates.vmc_status = 'SKIPPED';
+
+        updates.coating_required = Boolean(coatStep);
+        if (coatStep) {
+          updates.coating_type = coatStep.sub_type || (card.coating_type && card.coating_type !== 'None' ? card.coating_type : 'Black Oxide');
+          updates.coating_mode = coatStep.mode || card.coating_mode || 'VENDOR';
+          updates.coating_vendor_id = coatStep.vendor_id || null;
+          updates.coating_department = coatStep.department || null;
+          if (card.coating_status === 'SKIPPED') updates.coating_status = 'PENDING';
+        } else if (card.coating_status === 'PENDING') {
+          updates.coating_status = 'SKIPPED';
+          updates.coating_type = 'None';
+        }
+
+        updates.process_sequence = parseProcessSequence(seqArray);
+
+        const flowPayload = {
+          steps,
+          heat_treatment_required: Boolean(htStep),
+          heat_treatment_mode: updates.heat_treatment_mode || card.heat_treatment_mode || 'IN_HOUSE',
+          heat_treatment_vendor_id: htStep?.vendor_id || null,
+          heat_treatment_department: htStep?.department || null,
+          rusting_required: Boolean(rustStep),
+          rusting_type: updates.rusting_type || card.rusting_type || 'Anti-Rust Oil Dip',
+          rusting_mode: updates.rusting_mode || card.rusting_mode || 'IN_HOUSE',
+          rusting_vendor_id: rustStep?.vendor_id || null,
+          rusting_department: rustStep?.department || null,
+          cnc_required: Boolean(cncStep),
+          vmc_required: Boolean(vmcStep),
+          coating_required: Boolean(coatStep),
+          coating_type: coatStep ? updates.coating_type || 'Black Oxide' : 'None',
+          coating_mode: updates.coating_mode || card.coating_mode || 'VENDOR',
+          coating_vendor_id: coatStep?.vendor_id || null,
+          coating_department: coatStep?.department || null,
+          process_sequence: seqArray,
+          configured_at: new Date().toISOString(),
+          updated_by_admin: user?.full_name || user?.username || 'Admin',
+        };
+
+        if (card.inquiry_id) {
+          await Inquiry.update({ process_flow: flowPayload }, { where: { id: card.inquiry_id }, transaction });
+          autoNotes = `Process flow updated by Admin: ${steps.map((s, idx) => `${idx + 1}. ${s.label}`).join(' → ')}`;
+        } else {
+          // Zero-migration persistence for standalone Job Cards
+          autoNotes = `[PROCESS_FLOW_DATA]${JSON.stringify(flowPayload)}`;
+        }
+
+        // If the current active stage was removed/disabled while still pending, advance to the next enabled stage
+        const mergedCard = { ...card.get({ plain: true }), ...updates };
+        const curStageRemoved =
+          (card.current_stage === 'HEAT_TREATMENT' && !htStep && card.heat_treatment_status === 'PENDING') ||
+          (card.current_stage === 'RUSTING' && !rustStep && card.rusting_status === 'PENDING') ||
+          (card.current_stage === 'CNC_QC' && !cncStep && card.cnc_status === 'PENDING') ||
+          (card.current_stage === 'VMC_QC' && !vmcStep && card.vmc_status === 'PENDING') ||
+          (card.current_stage === 'COATING' && !coatStep && card.coating_status === 'PENDING');
+        if (curStageRemoved) {
+          toStage = getNextStage(card.current_stage, mergedCard) || 'FINAL_INSPECTION';
+          updates.current_stage = toStage;
+          updates.status = 'ACTIVE';
+        }
         break;
       }
 
@@ -1883,7 +2021,36 @@ async function performStageAction(id, payload, user) {
           throw err;
         }
         const label = String(payload.step_label || payload.step_stage || uid).trim();
-        autoNotes = `[CUSTOM_STEP:${uid}:${state}] ${label} -> ${state}`;
+        const details = payload.details ? ` | ${String(payload.details).trim()}` : '';
+        autoNotes = `[CUSTOM_STEP:${uid}:${state}] ${label} -> ${state}${details}`;
+
+        // Update route card quantities / scrap cost if QC gate rejected pieces on repeated CNC/VMC pass
+        if (payload.qc_decision === 'REJECT' && Number(payload.rejected_qty || 0) > 0) {
+          const rej = Math.min(Number(card.good_qty || 0), Math.max(0, Number(payload.rejected_qty || 0)));
+          if (rej > 0) {
+            updates.good_qty = Math.max(0, Number(card.good_qty || 0) - rej);
+            updates.rejected_qty = Number(card.rejected_qty || 0) + rej;
+            const unitEstCost =
+              Number(card.quantity || 0) > 0
+                ? Number(card.estimated_total_cost || card.rm_total_cost || 0) / Number(card.quantity)
+                : 0;
+            const addedScrapCost = roundMoney(rej * unitEstCost);
+            updates.rework_scrap_cost = roundMoney(Number(card.rework_scrap_cost || 0) + addedScrapCost);
+            await RouteCardScrapLog.create(
+              {
+                route_card_id: card.id,
+                stage: String(payload.step_stage || 'CNC_QC').toUpperCase(),
+                rejected_qty: rej,
+                scrap_weight_kg: 0,
+                scrap_cost: addedScrapCost,
+                reason: payload.defect_reason || `Rejected during ${label}`,
+                disposition: 'SCRAP',
+              },
+              { transaction }
+            );
+            if (updates.good_qty === 0) updates.status = 'SCRAPPED';
+          }
+        }
         break;
       }
 
@@ -2646,6 +2813,136 @@ async function listProcessMovements(filters = {}) {
   };
 }
 
+async function deleteRouteCard(id, user) {
+  if (!isAdminUser(user)) {
+    const err = new Error('Access denied: Only Admin can delete Job Cards.');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  return sequelize.transaction(async (transaction) => {
+    const card = await RouteCard.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!card) {
+      const err = new Error('Job Card not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const linkedInvoiceCount = await Invoice.count({ where: { route_card_id: card.id }, transaction });
+    const mergedInvoiceCount = await InvoiceRouteCard.count({ where: { route_card_id: card.id }, transaction });
+    if (card.invoice_id || card.invoice_no || linkedInvoiceCount > 0 || mergedInvoiceCount > 0) {
+      const err = new Error(
+        `Cannot delete Job Card ${card.route_card_no} because GST Invoice ${card.invoice_no || ''} has already been generated.`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    // Restock issued raw material back to inventory so stock ledger remains accurate
+    if (card.rm_stock_id && Number(card.rm_issued_qty || 0) > 0 && card.status !== 'RM_HOLD_RETURN') {
+      await rmInventoryService.returnStock(card.rm_stock_id, Number(card.rm_issued_qty), {
+        reference_type: 'ROUTE_CARD_DELETE',
+        reference_id: card.id,
+        remarks: `Restocked from deleted Job Card ${card.route_card_no}`,
+        user,
+        transaction,
+      });
+    }
+
+    const inquiryId = card.inquiry_id;
+    const routeCardNo = card.route_card_no;
+    await card.destroy({ transaction });
+
+    // If linked quotation has no other job cards left, revert it from Converted -> Approved so it can be re-converted or deleted
+    if (inquiryId) {
+      const remainingCards = await RouteCard.count({ where: { inquiry_id: inquiryId }, transaction });
+      if (remainingCards === 0) {
+        await Inquiry.update(
+          { status: 'Approved' },
+          { where: { id: inquiryId, status: 'Converted' }, transaction }
+        );
+      }
+    }
+
+    return { deleted: true, id: Number(id), route_card_no: routeCardNo };
+  });
+}
+
+async function updateRmRate(id, payload = {}, user) {
+  if (!isAdminUser(user)) {
+    const err = new Error('Access denied: Only Admin can edit Raw Material rate.');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const cardId = await sequelize.transaction(async (transaction) => {
+    const card = await RouteCard.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!card) {
+      const err = new Error('Job Card not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const linkedInvoiceCount = await Invoice.count({ where: { route_card_id: card.id }, transaction });
+    const mergedInvoiceCount = await InvoiceRouteCard.count({ where: { route_card_id: card.id }, transaction });
+    if (card.invoice_id || card.invoice_no || linkedInvoiceCount > 0 || mergedInvoiceCount > 0) {
+      const err = new Error(
+        `Cannot edit RM rate after GST Invoice (${card.invoice_no || 'Generated'}) has been created.`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const newUnitCost = Number(payload.rm_unit_cost);
+    if (!Number.isFinite(newUnitCost) || newUnitCost < 0) {
+      const err = new Error('Please enter a valid RM Rate (>= 0).');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const qtyInput = payload.rm_issued_qty !== undefined && payload.rm_issued_qty !== '' && payload.rm_issued_qty !== null
+      ? Number(payload.rm_issued_qty)
+      : null;
+    if (qtyInput !== null && (!Number.isFinite(qtyInput) || qtyInput <= 0)) {
+      const err = new Error('RM Qty must be greater than 0.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const oldUnitCost = Number(card.rm_unit_cost || 0);
+    const oldTotalCost = Number(card.rm_total_cost || 0);
+    const existingQty = Number(card.rm_issued_qty || 0);
+    const effectiveQty = qtyInput !== null ? qtyInput : existingQty > 0 ? existingQty : Number(card.quantity || 1);
+    const newTotalCost = roundMoney(effectiveQty * newUnitCost);
+
+    const updates = {
+      rm_unit_cost: roundMoney(newUnitCost),
+      rm_total_cost: newTotalCost,
+    };
+    if (qtyInput !== null || existingQty <= 0) {
+      updates.rm_issued_qty = effectiveQty;
+    }
+
+    await card.update(updates, { transaction });
+    await recalculateActualCost(card, transaction);
+
+    const reasonText = payload.reason ? ` | Reason: ${String(payload.reason).trim()}` : '';
+    await logStage(
+      card.id,
+      card.current_stage,
+      card.current_stage,
+      'RM_RATE_UPDATED',
+      `Admin updated RM rate: ₹${oldUnitCost}/unit → ₹${roundMoney(newUnitCost)}/unit (Qty: ${effectiveQty} | Total: ₹${oldTotalCost} → ₹${newTotalCost})${reasonText}`,
+      user,
+      transaction
+    );
+
+    return card.id;
+  });
+
+  return getRouteCardById(cardId);
+}
+
 module.exports = {
   getWorkflowMeta,
   getSummary,
@@ -2653,6 +2950,8 @@ module.exports = {
   listRouteCards,
   getRouteCardById,
   createRouteCard,
+  deleteRouteCard,
+  updateRmRate,
   addAttachment,
   deleteAttachment,
   issueRawMaterial,

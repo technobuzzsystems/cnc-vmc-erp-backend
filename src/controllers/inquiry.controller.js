@@ -161,3 +161,12 @@ exports.updateEstimationAmount = async (req, res) => {
     res.status(error.statusCode || 400).json({ error: error.message });
   }
 };
+
+exports.deleteInquiry = async (req, res) => {
+  try {
+    const result = await inquiryService.deleteInquiry(req.params.id);
+    res.json({ message: `Quotation ${result.inquiry_code} deleted successfully`, ...result });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ error: error.message });
+  }
+};

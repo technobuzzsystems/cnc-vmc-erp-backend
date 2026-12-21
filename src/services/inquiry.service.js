@@ -1,4 +1,4 @@
-const { sequelize, Inquiry, Drawing, Estimation, Customer } = require('../models');
+const { sequelize, Inquiry, Drawing, Estimation, Customer, RouteCard } = require('../models');
 const { Op } = require('sequelize');
 const {
   validateInquiryCreate,
@@ -341,10 +341,22 @@ function normalizeProcessSteps(rawSteps, payload = {}) {
           ? String(s.sub_type || 'Anti-Rust Oil Dip').trim()
           : stage === 'COATING'
             ? String(s.sub_type || 'Black Oxide').trim()
-            : null;
+            : stage === 'HEAT_TREATMENT' && s.sub_type
+              ? String(s.sub_type).trim()
+              : null;
       const pricingBasis = ['HOURLY', 'AREA_MM', 'DIRECT'].includes(String(s.pricing_basis || '').toUpperCase())
         ? String(s.pricing_basis).toUpperCase()
         : 'DIRECT';
+      const htSubSteps =
+        stage === 'HEAT_TREATMENT' && Array.isArray(s.ht_sub_steps)
+          ? s.ht_sub_steps
+              .filter((sub) => sub && String(sub.name || '').trim())
+              .map((sub, subIdx) => ({
+                uid: String(sub.uid || `ht_sub_${subIdx + 1}`),
+                name: String(sub.name).trim(),
+                spec: sub.spec ? String(sub.spec).trim() : '',
+              }))
+          : null;
       normalized.push({
         step_no: normalized.length + 1,
         uid: String(s.uid || `step_${normalized.length + 1}_${stage.toLowerCase()}`),
@@ -355,6 +367,7 @@ function normalizeProcessSteps(rawSteps, payload = {}) {
         pricing_basis: pricingBasis,
         vendor_id: mode === 'VENDOR' && s.vendor_id ? Number(s.vendor_id) : null,
         department: mode === 'IN_HOUSE' && s.department ? String(s.department).trim() : null,
+        ...(htSubSteps ? { ht_sub_steps: htSubSteps } : {}),
       });
     }
     return normalized;
@@ -1159,14 +1172,57 @@ async function updateEstimationAmount(inquiryId, { quoted_price }) {
   return getById(parsedId);
 }
 
+async function deleteInquiry(id) {
+  const parsedId = parseInt(id, 10);
+  if (Number.isNaN(parsedId)) {
+    const err = new Error('Invalid quotation ID');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  return sequelize.transaction(async (transaction) => {
+    const inquiry = await Inquiry.findByPk(parsedId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!inquiry) {
+      const err = new Error('Quotation / Inquiry not found');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    const linkedRouteCards = await RouteCard.findAll({
+      where: { inquiry_id: parsedId },
+      attributes: ['id', 'route_card_no'],
+      transaction,
+    });
+    if (linkedRouteCards.length > 0) {
+      const nos = linkedRouteCards.map((r) => r.route_card_no).join(', ');
+      const err = new Error(
+        `Cannot delete Quotation ${inquiry.inquiry_code} because it is linked to Job Card(s): ${nos}. Delete the Job Card(s) first.`
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    await Estimation.destroy({ where: { inquiry_id: parsedId }, transaction });
+    await Drawing.destroy({ where: { inquiry_id: parsedId }, transaction });
+    await inquiry.destroy({ transaction });
+
+    return { deleted: true, id: parsedId, inquiry_code: inquiry.inquiry_code };
+  });
+}
+
 module.exports = {
   list,
   getById,
   create,
+  deleteInquiry,
   uploadDrawing,
   approveDrawing,
   updateStatus,
   saveProcessFlow,
+  normalizeProcessSteps,
+  normalizeProcessSequence,
+  ALLOWED_PROCESS_STAGES,
+  STAGE_DEFAULT_NAMES,
   promoteInquiryCustomer,
   calculateEstimation,
   updateEstimationAmount,

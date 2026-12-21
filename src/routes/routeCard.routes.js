@@ -22,6 +22,8 @@ router.get('/dispatch-operators', authorize('route_cards.view', 'route_cards.edi
 router.get('/', authorize('route_cards.view'), controller.listRouteCards);
 router.post('/', authorize('route_cards.create'), controller.createRouteCard);
 router.get('/:id', authorize('route_cards.view'), controller.getRouteCardById);
+router.delete('/:id', authorize('route_cards.edit'), controller.deleteRouteCard);
+router.patch('/:id/rm-rate', authorize('route_cards.edit', 'rm_inventory.manage'), controller.updateRmRate);
 router.get('/:id/traceability', authorize('route_cards.view', 'reports.view'), controller.getTraceability);
 router.get('/:id/cost-comparison', authorize('route_cards.view', 'reports.view'), controller.getCostComparison);
 router.post(
@@ -96,6 +98,13 @@ router.post(
   authorize('workflow.final_qc.manage', 'route_cards.edit'),
   labUpload.single('file'),
   controller.parseCmmReport
+);
+
+router.post(
+  '/:id/parse-ht-report',
+  authorize('workflow.heat_treatment.manage', 'route_cards.edit'),
+  labUpload.single('file'),
+  controller.parseHardnessReport
 );
 
 module.exports = router;

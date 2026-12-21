@@ -254,11 +254,14 @@ async function generateQuotationPdf(inquiryId) {
       const ovh = breakdown?.overheads || {};
       drawSectionTitle(doc, 'Cost Breakdown & Process Summary (Per Piece)');
       const costRows = [];
+      const hasHiddenScrap = Number(it.scrap_weight_kg || 0) > 0 && Number(it.scrap_rate_per_kg || 0) > 0;
       const rmBasis =
         it.rm_mode === 'DIRECT'
           ? 'Direct Raw Material Entry'
-          : `${it.raw_weight_kg || 0} kg @ ${fmtMoney(it.rm_rate_per_kg)}/kg${Number(it.scrap_weight_kg || 0) > 0 ? ` - Scrap ${it.scrap_weight_kg} kg @ ${fmtMoney(it.scrap_rate_per_kg)}` : ''}`;
-      costRows.push(['Raw Material (Net)', rmBasis, fmtMoney(it.net_rm_cost || 0)]);
+          : hasHiddenScrap
+            ? `${it.raw_weight_kg || 0} kg (Material Grade Basis)`
+            : `${it.raw_weight_kg || 0} kg @ ${fmtMoney(it.rm_rate_per_kg)}/kg`;
+      costRows.push(['Raw Material', rmBasis, fmtMoney(it.net_rm_cost || 0)]);
       if (Number(it.rm_addons_cost || 0) > 0) {
         costRows.push([
           'RM Overheads (Trans/Test/Cut)',
