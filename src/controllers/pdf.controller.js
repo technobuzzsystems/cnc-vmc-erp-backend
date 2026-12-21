@@ -13,6 +13,15 @@ exports.quotationPdf = asyncHandler(async (req, res) => {
   sendPdf(res, result);
 });
 
+exports.mergedQuotationsPdf = asyncHandler(async (req, res) => {
+  const ids = String(req.query.ids || '')
+    .split(',')
+    .map((v) => parseInt(v.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  const result = await pdfService.generateMergedQuotationsPdf(ids);
+  sendPdf(res, result);
+});
+
 exports.routeCardPdf = asyncHandler(async (req, res) => {
   const result = await pdfService.generateRouteCardPdf(req.params.id);
   sendPdf(res, result);

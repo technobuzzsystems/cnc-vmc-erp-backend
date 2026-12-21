@@ -6,6 +6,7 @@ const pdfController = require('../controllers/pdf.controller');
 router.use(authenticateToken);
 
 router.get('/quotation/:inquiryId', authorize('quotation.view', 'inquiries.view'), pdfController.quotationPdf);
+router.get('/quotations-merged', authorize('quotation.view', 'inquiries.view'), pdfController.mergedQuotationsPdf);
 router.get('/route-card/:id', authorize('route_cards.view', 'route_cards.print'), pdfController.routeCardPdf);
 router.get('/job-work-challan/:id', authorize('route_cards.view', 'route_cards.print'), pdfController.jobWorkChallanPdf);
 router.get('/qc-certificate/:id', authorize('route_cards.view', 'route_cards.print'), pdfController.qcCertificatePdf);
