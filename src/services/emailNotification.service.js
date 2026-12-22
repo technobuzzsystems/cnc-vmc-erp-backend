@@ -7,6 +7,8 @@ const {
   renderDispatchEmail,
   renderPaymentReminderEmail,
   renderProductionCompleteEmail,
+  renderOrderConfirmedEmail,
+  renderRmQcPassedEmail,
   applyTemplatePlaceholders,
 } = require('../emails/templates');
 
@@ -51,8 +53,9 @@ async function sendDispatchConfirmation(routeCardId) {
   });
   if (existing) return { success: true, skipped: true, reason: 'Dispatch email already sent' };
 
+  const brandName = branding.companyName || process.env.COMPANY_NAME || 'ULTRA MODE ENGINEERING';
   const subject = applyTemplatePlaceholders(
-    settings.dispatch_subject || 'Your Order Has Been Dispatched | CNC & VMC ERP',
+    settings.dispatch_subject || `Your Order Has Been Dispatched | ${brandName}`,
     { route_card_no: card.route_card_no, invoice_number: card.invoice_no || '' }
   );
 
@@ -112,9 +115,10 @@ async function sendProductionCompleteConfirmation(routeCardId) {
     branding
   );
 
+  const brandName = branding.companyName || process.env.COMPANY_NAME || 'ULTRA MODE ENGINEERING';
   return sendEmail({
     to: recipient,
-    subject: `Final Inspection Passed — ${card.route_card_no} | CNC & VMC ERP`,
+    subject: `Final Inspection Passed — ${card.route_card_no} | ${brandName}`,
     html,
     emailType: 'ProductionComplete',
     customerId: card.customer_id,
@@ -258,6 +262,102 @@ async function sendManualPaymentReminder({ invoiceNumber, routeCardNo, customerI
   });
 }
 
+async function sendOrderConfirmedNotification(routeCardId) {
+  if (!emailConfig.isConfigured()) {
+    return { success: false, skipped: true, reason: 'SMTP is not configured' };
+  }
+  const settings = await emailSettingsService.getSettings();
+  const branding = emailSettingsService.getBrandingFromSettings(settings);
+
+  const card = await RouteCard.findByPk(routeCardId, {
+    include: [{ model: Customer, as: 'customer', attributes: ['id', 'name', 'company_name', 'email'] }],
+  });
+  if (!card) return { success: false, skipped: true, reason: 'Route card not found' };
+
+  const recipient = card.customer?.email ? String(card.customer.email).trim() : null;
+  if (!recipient || !recipient.includes('@')) {
+    return { success: false, skipped: true, reason: 'No customer email' };
+  }
+
+  const html = renderOrderConfirmedEmail(
+    {
+      customerName: card.customer?.company_name || card.customer_name,
+      routeCardNo: card.route_card_no,
+      partDetails: `${card.part_name}${card.part_number ? ` (${card.part_number})` : ''}`,
+      customerPoNo: card.customer_po_no || 'Pending',
+      quantity: `${card.quantity || 1} Nos`,
+      dueDate: card.due_date || null,
+    },
+    branding
+  );
+
+  return sendEmail({
+    to: recipient,
+    subject: `Order Confirmed — ${card.route_card_no} | ${branding.companyName || 'ERP'}`,
+    html,
+    emailType: 'RouteCardStatus',
+    customerId: card.customer_id,
+    routeCardId: card.id,
+    branding,
+  });
+}
+
+async function sendRmQcPassedNotification(routeCardId) {
+  if (!emailConfig.isConfigured()) {
+    return { success: false, skipped: true, reason: 'SMTP is not configured' };
+  }
+  const settings = await emailSettingsService.getSettings();
+  const branding = emailSettingsService.getBrandingFromSettings(settings);
+
+  const card = await RouteCard.findByPk(routeCardId, {
+    include: [{ model: Customer, as: 'customer', attributes: ['id', 'name', 'company_name', 'email'] }],
+  });
+  if (!card) return { success: false, skipped: true, reason: 'Route card not found' };
+
+  const recipient = card.customer?.email ? String(card.customer.email).trim() : null;
+  if (!recipient || !recipient.includes('@')) {
+    return { success: false, skipped: true, reason: 'No customer email' };
+  }
+
+  const html = renderRmQcPassedEmail(
+    {
+      customerName: card.customer?.company_name || card.customer_name,
+      routeCardNo: card.route_card_no,
+      partDetails: `${card.part_name}${card.part_number ? ` (${card.part_number})` : ''}`,
+      materialGrade: card.material_grade || '—',
+      heatNumber: card.rm_heat_number || '—',
+      quantity: `${card.good_qty || card.quantity || 1} Nos`,
+    },
+    branding
+  );
+
+  return sendEmail({
+    to: recipient,
+    subject: `Raw Material QC Passed — ${card.route_card_no} | ${branding.companyName || 'ERP'}`,
+    html,
+    emailType: 'RouteCardStatus',
+    customerId: card.customer_id,
+    routeCardId: card.id,
+    branding,
+  });
+}
+
+function notifyOrderConfirmedAsync(routeCardId) {
+  setImmediate(() => {
+    sendOrderConfirmedNotification(routeCardId).catch((err) => {
+      console.error(`[Email] Async order-confirmed notify failed for RC #${routeCardId}:`, err.message);
+    });
+  });
+}
+
+function notifyRmQcPassedAsync(routeCardId) {
+  setImmediate(() => {
+    sendRmQcPassedNotification(routeCardId).catch((err) => {
+      console.error(`[Email] Async RM QC notify failed for RC #${routeCardId}:`, err.message);
+    });
+  });
+}
+
 function notifyDispatchAsync(routeCardId) {
   setImmediate(() => {
     sendDispatchConfirmation(routeCardId).catch((err) => {
@@ -277,8 +377,12 @@ function notifyProductionCompleteAsync(routeCardId) {
 module.exports = {
   sendDispatchConfirmation,
   sendProductionCompleteConfirmation,
+  sendOrderConfirmedNotification,
+  sendRmQcPassedNotification,
   processPaymentReminders,
   sendManualPaymentReminder,
+  notifyOrderConfirmedAsync,
+  notifyRmQcPassedAsync,
   notifyDispatchAsync,
   notifyProductionCompleteAsync,
 };

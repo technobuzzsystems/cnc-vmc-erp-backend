@@ -1066,7 +1066,7 @@ async function reviseQuotation(inquiryId, data) {
  * Stage 2: 1-Click Convert Approved Quote -> Customer PO & Auto-Generated 11-Stage Route Card
  */
 async function convertQuoteToRouteCard(inquiryId, payload, user) {
-  return sequelize.transaction(async (transaction) => {
+  const result = await sequelize.transaction(async (transaction) => {
     const inquiry = await Inquiry.findByPk(parseInt(inquiryId, 10), {
       include: [
         { model: Customer, as: 'customer' },
@@ -1205,6 +1205,12 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
       routeCard,
     };
   });
+
+  if (payload?.send_customer_email === true && result?.routeCard?.id) {
+    const emailNotificationService = require('./emailNotification.service');
+    emailNotificationService.notifyOrderConfirmedAsync(result.routeCard.id);
+  }
+  return result;
 }
 
 async function updateEstimationAmount(inquiryId, { quoted_price }, user = null) {

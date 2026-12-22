@@ -434,6 +434,10 @@ async function createRouteCard(payload, user, externalTx = null) {
   };
 
   const cardId = externalTx ? await runner(externalTx) : await sequelize.transaction(runner);
+  if (!externalTx && payload?.send_customer_email === true) {
+    const emailNotificationService = require('./emailNotification.service');
+    emailNotificationService.notifyOrderConfirmedAsync(cardId);
+  }
   return getRouteCardById(cardId, externalTx);
 }
 
@@ -1285,11 +1289,17 @@ async function recordQcGate(id, payload, user) {
   if (notifyMeta?.type === 'QC_FAIL') {
     adminNotificationService.notifyQcFailed({ id: notifyMeta.cardId, route_card_no: notifyMeta.cardNo }, notifyMeta.qcGate).catch(() => {});
   }
+  if (notifyMeta?.type === 'QC_PASS' && notifyMeta.qcGate === 'RM_QC' && payload?.send_customer_email === true) {
+    const emailNotificationService = require('./emailNotification.service');
+    emailNotificationService.notifyRmQcPassedAsync(updatedId);
+  }
   if (notifyMeta?.type === 'QC_PASS' && notifyMeta.qcGate === 'FINAL_INSPECTION') {
     const whatsappNotificationService = require('./whatsappNotification.service');
     const emailNotificationService = require('./emailNotification.service');
     whatsappNotificationService.notifyProductionCompleteAsync(updatedId);
-    emailNotificationService.notifyProductionCompleteAsync(updatedId);
+    if (payload?.send_customer_email !== false) {
+      emailNotificationService.notifyProductionCompleteAsync(updatedId);
+    }
   }
 
   return getRouteCardById(updatedId);
@@ -2072,7 +2082,9 @@ async function performStageAction(id, payload, user) {
   if (dispatchedCardId) {
     const emailNotificationService = require('./emailNotification.service');
     const whatsappNotificationService = require('./whatsappNotification.service');
-    emailNotificationService.notifyDispatchAsync(dispatchedCardId);
+    if (payload?.send_customer_email !== false) {
+      emailNotificationService.notifyDispatchAsync(dispatchedCardId);
+    }
     whatsappNotificationService.notifyDispatchAsync(dispatchedCardId);
     adminNotificationService.notifyJobDispatched({ id: dispatchedCardId }).catch(() => {});
   }

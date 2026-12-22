@@ -34,17 +34,49 @@ function renderRows(rows) {
     .join('');
 }
 
+function renderOrderTrackingStrip(currentStep = 1) {
+  const steps = [
+    { num: 1, label: 'Order Confirmed' },
+    { num: 2, label: 'RM QC Passed' },
+    { num: 3, label: 'Final QC' },
+    { num: 4, label: 'Dispatched' },
+  ];
+  const cells = steps
+    .map((s) => {
+      const done = s.num <= currentStep;
+      const isCurrent = s.num === currentStep;
+      const bg = isCurrent ? '#ecfdf5' : done ? '#f0fdf4' : '#f8fafc';
+      const border = isCurrent ? '#059669' : done ? '#86efac' : '#e2e8f0';
+      const textCol = done ? '#065f46' : '#64748b';
+      const badge = done ? '&#10003;' : String(s.num);
+      return `<td width="25%" style="padding:3px;">
+        <div style="background:${bg};border:1px solid ${border};border-radius:6px;padding:7px 4px;text-align:center;">
+          <div style="font-size:11px;font-weight:700;color:${textCol};">${badge}</div>
+          <div style="font-size:10.5px;font-weight:${isCurrent ? '700' : '600'};color:${textCol};margin-top:2px;">${escapeHtml(s.label)}</div>
+        </div>
+      </td>`;
+    })
+    .join('');
+
+  return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 18px;">
+    <tr>${cells}</tr>
+  </table>`;
+}
+
 function wrapEmailLayout({ title, preheader, bodyHtml, branding = {} }) {
-  const companyName = process.env.COMPANY_NAME || 'CNC & VMC ERP';
+  const companyName = branding.companyName || process.env.COMPANY_NAME || 'ULTRA MODE ENGINEERING';
   const logoSrc = branding.logoCid ? 'cid:company-logo' : branding.logoUrl || '';
   const logoBlock = logoSrc
     ? `<img src="${logoSrc}" alt="${escapeHtml(companyName)}" width="160" style="display:block;max-width:160px;height:auto;border:0;" />`
     : `<div style="font-size:22px;font-weight:700;color:#ffffff;letter-spacing:0.3px;">${escapeHtml(companyName)}</div>`;
 
+  const addr = branding.contactAddress || process.env.COMPANY_ADDRESS || '';
+  const phone = branding.contactPhone || process.env.COMPANY_PHONE || '';
+  const email = branding.contactEmail || process.env.COMPANY_EMAIL || 'niket@ultramodeeng.com';
   const contactLines = [
-    branding.contactAddress,
-    branding.contactPhone ? `Phone: ${branding.contactPhone}` : null,
-    branding.contactEmail ? `Email: ${branding.contactEmail}` : null,
+    addr,
+    phone ? `Phone: ${phone}` : null,
+    email ? `Email: ${email}` : null,
     branding.contactWebsite ? `Web: ${branding.contactWebsite}` : null,
   ]
     .filter(Boolean)
@@ -111,16 +143,18 @@ function renderDispatchEmail(data, branding = {}) {
 
   const bodyHtml = `
     <h1 style="margin:0 0 8px;font-size:22px;color:#0f2b46;">Your Order Has Been Dispatched</h1>
-    <p style="margin:0 0 18px;color:#475569;font-size:14px;line-height:1.6;">
+    <p style="margin:0 0 14px;color:#475569;font-size:14px;line-height:1.6;">
       Dear ${escapeHtml(customerName)}, your CNC/VMC precision order has passed Final Inspection &amp; Marking and has been dispatched.
     </p>
+    ${renderOrderTrackingStrip(4)}
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e6edf5;border-radius:8px;overflow:hidden;">
       ${renderRows(rows)}
     </table>
   `;
 
+  const brandName = branding.companyName || process.env.COMPANY_NAME || 'ULTRA MODE ENGINEERING';
   return wrapEmailLayout({
-    title: 'Dispatch Confirmation | CNC & VMC ERP',
+    title: `Dispatch Confirmation | ${brandName}`,
     preheader: `Route Card ${data.routeCardNo || ''} has been dispatched`,
     bodyHtml,
     branding,
@@ -139,17 +173,81 @@ function renderProductionCompleteEmail(data, branding = {}) {
 
   const bodyHtml = `
     <h1 style="margin:0 0 8px;font-size:22px;color:#0f2b46;">Final Inspection Passed — Ready for Marking &amp; Dispatch</h1>
-    <p style="margin:0 0 18px;color:#475569;font-size:14px;line-height:1.6;">
+    <p style="margin:0 0 14px;color:#475569;font-size:14px;line-height:1.6;">
       Dear ${escapeHtml(customerName)}, your order has passed all machining and Final QC checks.
     </p>
+    ${renderOrderTrackingStrip(3)}
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e6edf5;border-radius:8px;overflow:hidden;">
+      ${renderRows(rows)}
+    </table>
+  `;
+
+  const brandName = branding.companyName || process.env.COMPANY_NAME || 'ULTRA MODE ENGINEERING';
+  return wrapEmailLayout({
+    title: `Final QC Passed | ${brandName}`,
+    preheader: `Route Card ${data.routeCardNo || ''} passed Final Inspection`,
+    bodyHtml,
+    branding,
+  });
+}
+
+function renderOrderConfirmedEmail(data, branding = {}) {
+  const customerName = data.customerName || 'Valued Customer';
+  const rows = [
+    { label: 'Customer Name', value: customerName },
+    { label: 'Job Card / Order No', value: data.routeCardNo },
+    { label: 'Part Name / No', value: data.partDetails },
+    { label: 'Customer PO No', value: data.customerPoNo || 'Pending' },
+    { label: 'Ordered Quantity', value: data.quantity },
+    { label: 'Current Stage', value: 'Order Confirmed — Job Card Created' },
+    ...(data.dueDate ? [{ label: 'Target Due Date', value: formatDate(data.dueDate) }] : []),
+  ];
+
+  const bodyHtml = `
+    <h1 style="margin:0 0 8px;font-size:22px;color:#0f2b46;">Order Confirmed &amp; Job Card Created</h1>
+    <p style="margin:0 0 14px;color:#475569;font-size:14px;line-height:1.6;">
+      Dear ${escapeHtml(customerName)}, your order has been confirmed and scheduled for manufacturing. Here are your tracking details:
+    </p>
+    ${renderOrderTrackingStrip(1)}
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e6edf5;border-radius:8px;overflow:hidden;">
       ${renderRows(rows)}
     </table>
   `;
 
   return wrapEmailLayout({
-    title: 'Final QC Passed | CNC & VMC ERP',
-    preheader: `Route Card ${data.routeCardNo || ''} passed Final Inspection`,
+    title: `Order Confirmed | ${data.routeCardNo || ''}`,
+    preheader: `Job Card ${data.routeCardNo || ''} created for your order`,
+    bodyHtml,
+    branding,
+  });
+}
+
+function renderRmQcPassedEmail(data, branding = {}) {
+  const customerName = data.customerName || 'Valued Customer';
+  const rows = [
+    { label: 'Customer Name', value: customerName },
+    { label: 'Job Card No', value: data.routeCardNo },
+    { label: 'Part Name / No', value: data.partDetails },
+    { label: 'Material Grade', value: data.materialGrade || '—' },
+    { label: 'RM Heat / Batch No', value: data.heatNumber || '—' },
+    { label: 'Quantity', value: data.quantity },
+    { label: 'Stage Update', value: 'Raw Material QC Passed — Moving to Production' },
+  ];
+
+  const bodyHtml = `
+    <h1 style="margin:0 0 8px;font-size:22px;color:#0f2b46;">Raw Material Quality Check Passed</h1>
+    <p style="margin:0 0 14px;color:#475569;font-size:14px;line-height:1.6;">
+      Dear ${escapeHtml(customerName)}, raw material inspection for your job card is complete and approved for manufacturing.
+    </p>
+    ${renderOrderTrackingStrip(2)}
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e6edf5;border-radius:8px;overflow:hidden;">
+      ${renderRows(rows)}
+    </table>
+  `;
+
+  return wrapEmailLayout({
+    title: `RM QC Passed | ${data.routeCardNo || ''}`,
+    preheader: `Raw Material QC Passed for ${data.routeCardNo || ''}`,
     bodyHtml,
     branding,
   });
@@ -205,6 +303,8 @@ module.exports = {
   wrapEmailLayout,
   renderDispatchEmail,
   renderProductionCompleteEmail,
+  renderOrderConfirmedEmail,
+  renderRmQcPassedEmail,
   renderPaymentReminderEmail,
   applyTemplatePlaceholders,
 };
