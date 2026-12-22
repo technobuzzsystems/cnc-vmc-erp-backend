@@ -80,7 +80,7 @@ exports.saveProcessFlow = async (req, res) => {
 
 exports.calculateEstimation = async (req, res) => {
   try {
-    const result = await inquiryService.calculateEstimation(req.body);
+    const result = await inquiryService.calculateEstimation(req.body, req.user);
     res.status(201).json(result);
   } catch (error) {
     res.status(error.statusCode || 400).json({ error: error.message });
@@ -155,8 +155,17 @@ exports.sendQuotationEmail = async (req, res) => {
 
 exports.updateEstimationAmount = async (req, res) => {
   try {
-    const inquiry = await inquiryService.updateEstimationAmount(req.params.id, req.body);
+    const inquiry = await inquiryService.updateEstimationAmount(req.params.id, req.body, req.user);
     res.json({ message: 'Quotation amount updated', inquiry });
+  } catch (error) {
+    res.status(error.statusCode || 400).json({ error: error.message });
+  }
+};
+
+exports.updateDeliveryTerms = async (req, res) => {
+  try {
+    const inquiry = await inquiryService.updateDeliveryTerms(req.params.id, req.body);
+    res.json({ message: 'Terms of Delivery updated', inquiry });
   } catch (error) {
     res.status(error.statusCode || 400).json({ error: error.message });
   }

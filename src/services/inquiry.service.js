@@ -56,7 +56,26 @@ function listIncludes() {
       separate: true,
       order: [['id', 'DESC']],
     },
+    {
+      model: RouteCard,
+      as: 'routeCards',
+      attributes: ['id', 'invoice_id'],
+      separate: true,
+    },
   ];
+}
+
+function isAdminUser(user) {
+  const roleCode = String(user?.role_code || user?.role || '').toUpperCase();
+  return roleCode === 'ADMIN';
+}
+
+async function isInquiryInvoiced(inquiryId) {
+  const invoicedCard = await RouteCard.findOne({
+    where: { inquiry_id: inquiryId, invoice_id: { [Op.ne]: null } },
+    attributes: ['id'],
+  });
+  return Boolean(invoicedCard);
 }
 
 function buildListWhere({ search, status, source, customer_id }) {
@@ -282,6 +301,26 @@ async function updateStatus(id, { status, notes }) {
   return getById(parsedId);
 }
 
+async function updateDeliveryTerms(inquiryId, { notes }) {
+  const parsedId = parseInt(inquiryId, 10);
+  if (Number.isNaN(parsedId)) {
+    const err = new Error('Invalid inquiry ID');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const inquiry = await Inquiry.findByPk(parsedId);
+  if (!inquiry) {
+    const err = new Error('Inquiry not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const cleaned = typeof notes === 'string' ? notes.trim() : '';
+  await inquiry.update({ notes: cleaned || null });
+  return getById(parsedId);
+}
+
 const DEFAULT_PROCESS_SEQUENCE = ['HEAT_TREATMENT', 'RUSTING', 'CNC_QC', 'VMC_QC', 'COATING'];
 const COMPULSORY_VENDOR_STAGES = ['LASER_CUTTING', 'WATERJET_CUTTING', 'PROFILE_CUTTING'];
 const ALLOWED_PROCESS_STAGES = [
@@ -489,6 +528,26 @@ async function saveProcessFlow(id, payload = {}) {
   return getById(parsedId);
 }
 
+async function updateDeliveryTerms(inquiryId, { notes }) {
+  const parsedId = parseInt(inquiryId, 10);
+  if (Number.isNaN(parsedId)) {
+    const err = new Error('Invalid inquiry ID');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const inquiry = await Inquiry.findByPk(parsedId);
+  if (!inquiry) {
+    const err = new Error('Inquiry not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const cleaned = typeof notes === 'string' ? notes.trim() : '';
+  await inquiry.update({ notes: cleaned || null });
+  return getById(parsedId);
+}
+
 /**
  * Stage 1: Flexible Single-Part & Multi-Part Assembly Quotation Cost Calculator
  * Supports:
@@ -500,7 +559,7 @@ async function saveProcessFlow(id, payload = {}) {
  * - Bought-Out Parts & Other Ops / Special Process
  * - Manual Final Quoted Price Override & Multi-Currency (INR / USD / EUR)
  */
-async function calculateEstimation(data) {
+async function calculateEstimation(data, user = null) {
   const errors = validateEstimationInput(data);
   if (errors.length > 0) throw new Error(errors.join(', '));
 
@@ -513,10 +572,18 @@ async function calculateEstimation(data) {
   const inquiry_id = data.inquiry_id ? parseInt(data.inquiry_id, 10) : drawing?.inquiry_id || null;
   const inquiry = inquiry_id ? await Inquiry.findByPk(inquiry_id) : null;
 
-  if (inquiry && ['Approved', 'Converted'].includes(inquiry.status)) {
-    const err = new Error('Quotation is already approved and locked; Cost Sheet cannot be edited.');
-    err.statusCode = 400;
-    throw err;
+  if (inquiry) {
+    const invoiced = await isInquiryInvoiced(inquiry.id);
+    if (invoiced) {
+      const err = new Error('GST Invoice is already created for this Job Card; Cost Sheet is locked.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (['Approved', 'Converted'].includes(inquiry.status) && !isAdminUser(user)) {
+      const err = new Error('Quotation is already approved and locked; only Admin can edit prices before invoicing.');
+      err.statusCode = 400;
+      throw err;
+    }
   }
 
   if (inquiry && !inquiry.process_flow) {
@@ -1140,14 +1207,22 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
   });
 }
 
-async function updateEstimationAmount(inquiryId, { quoted_price }) {
+async function updateEstimationAmount(inquiryId, { quoted_price }, user = null) {
   const parsedId = parseInt(inquiryId, 10);
   if (Number.isNaN(parsedId)) throw new Error('Invalid inquiry ID');
   const inquiry = await Inquiry.findByPk(parsedId);
-  if (inquiry && ['Approved', 'Converted'].includes(inquiry.status)) {
-    const err = new Error('Quotation is already approved and locked; amount cannot be edited.');
-    err.statusCode = 400;
-    throw err;
+  if (inquiry) {
+    const invoiced = await isInquiryInvoiced(inquiry.id);
+    if (invoiced) {
+      const err = new Error('GST Invoice is already created for this Job Card; amount is locked.');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (['Approved', 'Converted'].includes(inquiry.status) && !isAdminUser(user)) {
+      const err = new Error('Quotation is already approved and locked; only Admin can edit amount before invoicing.');
+      err.statusCode = 400;
+      throw err;
+    }
   }
   const price = Number(quoted_price);
   if (!Number.isFinite(price) || price < 0) throw new Error('Valid quoted price is required');
@@ -1169,6 +1244,26 @@ async function updateEstimationAmount(inquiryId, { quoted_price }) {
     ...(bd ? { cost_breakdown: bd } : {}),
   });
 
+  return getById(parsedId);
+}
+
+async function updateDeliveryTerms(inquiryId, { notes }) {
+  const parsedId = parseInt(inquiryId, 10);
+  if (Number.isNaN(parsedId)) {
+    const err = new Error('Invalid inquiry ID');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const inquiry = await Inquiry.findByPk(parsedId);
+  if (!inquiry) {
+    const err = new Error('Inquiry not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const cleaned = typeof notes === 'string' ? notes.trim() : '';
+  await inquiry.update({ notes: cleaned || null });
   return getById(parsedId);
 }
 
@@ -1226,6 +1321,7 @@ module.exports = {
   promoteInquiryCustomer,
   calculateEstimation,
   updateEstimationAmount,
+  updateDeliveryTerms,
   reviseQuotation,
   convertQuoteToRouteCard,
 };

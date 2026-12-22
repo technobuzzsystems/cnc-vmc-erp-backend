@@ -195,6 +195,8 @@ function formatInquiryListItem(inquiry) {
   const gstNumber = plain.customer?.gst_number || plain.gst_number || null;
   const address = plain.customer?.address || plain.address || null;
   const estimations = Array.isArray(plain.estimations) ? plain.estimations.map(formatEstimationResponse) : [];
+  const routeCards = Array.isArray(plain.routeCards) ? plain.routeCards : [];
+  const isInvoiced = routeCards.some((rc) => Boolean(rc?.invoice_id));
 
   return {
     id: plain.id,
@@ -220,6 +222,7 @@ function formatInquiryListItem(inquiry) {
     notes: plain.notes,
     process_flow: plain.process_flow || null,
     quote_type: plain.quote_type || 'SINGLE_PART',
+    is_invoiced: isInvoiced,
     created_at: plain.created_at,
     updated_at: plain.updated_at,
     customer: plain.customer

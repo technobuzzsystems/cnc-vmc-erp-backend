@@ -409,6 +409,136 @@ async function generateQuotationPdf(inquiryId) {
   return { filename: `Quotation-${inquiry.inquiry_code}.pdf`, buffer };
 }
 
+async function generateMergedQuotationsPdf(idsParam) {
+  const rawIds = String(idsParam || '')
+    .split(',')
+    .map((v) => parseInt(v.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  const uniqueIds = [...new Set(rawIds)];
+
+  if (!uniqueIds.length) {
+    const err = new Error('Please provide valid quotation IDs to merge.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const found = await Inquiry.findAll({
+    where: { id: uniqueIds },
+    include: [
+      { model: Customer, as: 'customer' },
+      { model: Estimation, as: 'estimations' },
+    ],
+  });
+
+  const byId = new Map(found.map((q) => [q.id, q]));
+  const inquiries = uniqueIds.map((id) => byId.get(id)).filter(Boolean);
+
+  if (!inquiries.length) {
+    const err = new Error('Selected quotations were not found.');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const custKey = (q) =>
+    q.customer_id
+      ? `id:${q.customer_id}`
+      : `name:${String(q.customer?.company_name || q.company_name || q.customer_name || '').trim().toLowerCase()}`;
+
+  const firstKey = custKey(inquiries[0]);
+  if (inquiries.some((q) => custKey(q) !== firstKey)) {
+    const err = new Error('Selected quotations belong to different customers.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const first = inquiries[0];
+  const customerName = first.customer?.company_name || first.company_name || first.customer_name || 'Valued Customer';
+
+  let grandTotalInr = 0;
+  let totalQty = 0;
+
+  const summaryRows = inquiries.map((inq, idx) => {
+    const latestEst = [...(inq.estimations || [])].sort((a, b) => b.id - a.id)[0] || {};
+    const breakdown = latestEst.cost_breakdown || null;
+    const currency = breakdown?.currency || latestEst.currency || 'INR';
+    const exchangeRate = Number(breakdown?.exchange_rate || latestEst.exchange_rate || 1) || 1;
+    const isForeign = currency !== 'INR' && exchangeRate > 0;
+    const qty = Number(latestEst.quantity || inq.quantity || 1);
+    const unitPriceInr = Number(latestEst.unit_price || 0);
+    const quotedTotalInr = Number(latestEst.quoted_price || unitPriceInr * qty || 0);
+
+    grandTotalInr += quotedTotalInr;
+    totalQty += qty;
+
+    const partText = [inq.part_name || '—', inq.part_number ? `(${inq.part_number})` : ''].filter(Boolean).join('\n');
+    const unitDisplay = isForeign
+      ? `${fmtMoney(unitPriceInr)}\n(${fmtCurrency(unitPriceInr / exchangeRate, currency)})`
+      : fmtMoney(unitPriceInr);
+    const totalDisplay = isForeign
+      ? `${fmtMoney(quotedTotalInr)}\n(${fmtCurrency(quotedTotalInr / exchangeRate, currency)})`
+      : fmtMoney(quotedTotalInr);
+
+    return [
+      `${idx + 1}`,
+      `${inq.inquiry_code || `QT-${inq.id}`}\nRev ${inq.revision_no || 1}`,
+      partText,
+      inq.material_grade || '—',
+      `${qty} Nos`,
+      unitDisplay,
+      totalDisplay,
+      inq.status || 'Draft',
+    ];
+  });
+
+  const buffer = await buildPdfBuffer((doc) => {
+    drawHeader(
+      doc,
+      'CONSOLIDATED QUOTATION',
+      `${inquiries.length} Quotes (${inquiries.map((q) => q.inquiry_code).join(', ')})`,
+      new Date()
+    );
+
+    drawSectionTitle(doc, 'Customer Details');
+    drawKeyValueGrid(doc, [
+      ['Customer', customerName],
+      ['Contact', first.customer?.contact_person || first.customer_name || '—'],
+      ['Phone', first.customer?.mobile || first.mobile || '—'],
+      ['Email', first.customer?.email || first.email || '—'],
+      ['GSTIN', first.customer?.gst_number || first.gst_number || '—'],
+      ['Merged Quotations', `${inquiries.length} Selected`],
+    ]);
+
+    drawSectionTitle(doc, 'Quoted Parts & Cost Summary');
+    drawSimpleTable(
+      doc,
+      ['#', 'Quote No', 'Part Name / No', 'Material', 'Qty', 'Unit Price', 'Quoted Total', 'Status'],
+      summaryRows,
+      [22, 68, 125, 65, 45, 65, 70, 55]
+    );
+
+    drawSectionTitle(doc, 'Consolidated Commercial Summary');
+    drawKeyValueGrid(doc, [
+      ['Total Quotations', `${inquiries.length}`],
+      ['Total Quantity', `${totalQty} Nos`],
+      ['Grand Total (INR, Excl. GST)', fmtMoney(grandTotalInr)],
+      ['Tax / GST', 'Extra as applicable (18% GST)'],
+    ]);
+
+    const notesList = inquiries
+      .filter((q) => q.notes)
+      .map((q) => `${q.inquiry_code}: ${q.notes}`);
+    if (notesList.length > 0) {
+      drawSectionTitle(doc, 'Notes & Terms');
+      doc.font('Helvetica').fontSize(8.5).fillColor('#334155').text(notesList.join('\n'), 45, doc.y, { width: 505 });
+    }
+
+    drawFooter(doc);
+  });
+
+  const safeCust = String(customerName).replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'Customer';
+  return { filename: `Merged-Quotation-${safeCust}.pdf`, buffer };
+}
+
 // ---------------------------------------------------------------------------
 // 2. Stage 2-11: Manufacturing Job Card PDF (Production Document Layout)
 // ---------------------------------------------------------------------------
