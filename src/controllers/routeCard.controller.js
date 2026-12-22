@@ -47,6 +47,11 @@ exports.updateRmRate = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Raw material rate updated successfully', data });
 });
 
+exports.ensureCostSheet = asyncHandler(async (req, res) => {
+  const data = await routeCardService.ensureCostSheetForRouteCard(req.params.id);
+  res.json({ success: true, data });
+});
+
 exports.uploadAttachment = asyncHandler(async (req, res) => {
   if (!req.file) {
     res.status(400);

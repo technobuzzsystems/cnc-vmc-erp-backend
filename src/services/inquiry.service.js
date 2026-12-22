@@ -955,6 +955,15 @@ async function calculateEstimation(data, user = null) {
         quantity,
         quote_type,
       });
+      await RouteCard.update(
+        {
+          estimation_id: estimation.id,
+          unit_price: finalUnitPriceInr,
+          quoted_total: finalQuotedTotalInr,
+          estimated_total_cost: estimation.total_estimated_cost,
+        },
+        { where: { inquiry_id: inquiry.id, invoice_id: null } }
+      );
     }
 
     return {
@@ -1045,6 +1054,15 @@ async function calculateEstimation(data, user = null) {
       revision_no,
       quantity,
     });
+    await RouteCard.update(
+      {
+        estimation_id: estimation.id,
+        unit_price,
+        quoted_total: quoted_price,
+        estimated_total_cost: total_estimated_cost,
+      },
+      { where: { inquiry_id: inquiry.id, invoice_id: null } }
+    );
   }
 
   return {
@@ -1249,6 +1267,15 @@ async function updateEstimationAmount(inquiryId, { quoted_price }, user = null) 
     unit_price: newUnit,
     ...(bd ? { cost_breakdown: bd } : {}),
   });
+
+  await RouteCard.update(
+    {
+      estimation_id: estimation.id,
+      unit_price: newUnit,
+      quoted_total: newQuoted,
+    },
+    { where: { inquiry_id: parsedId, invoice_id: null } }
+  );
 
   return getById(parsedId);
 }

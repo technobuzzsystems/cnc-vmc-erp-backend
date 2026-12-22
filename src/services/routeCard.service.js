@@ -41,6 +41,7 @@ const {
 const rmInventoryService = require('./rmInventory.service');
 const adminNotificationService = require('./adminNotification.service');
 const { roundMoney } = require('../utils/mathHelpers');
+const { generateInquiryCode } = require('../utils/inquiryHelpers');
 
 function assertAtLeastOneMachine(cncRequired, vmcRequired) {
   if (!cncRequired && !vmcRequired) {
@@ -576,6 +577,92 @@ async function issueRawMaterial(id, payload, user) {
   return getRouteCardById(cardId);
 }
 
+async function ensureCostSheetForRouteCard(id) {
+  const card = await RouteCard.findByPk(id, {
+    include: [{ model: Customer, as: 'customer', required: false }],
+  });
+  if (!card) {
+    const err = new Error('Route card not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (card.inquiry_id) {
+    return { inquiry_id: card.inquiry_id };
+  }
+  if (card.invoice_id) {
+    const err = new Error('GST Invoice is already created for this Job Card; Cost Sheet cannot be created.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const seq = Array.isArray(card.process_sequence) && card.process_sequence.length > 0
+    ? card.process_sequence
+    : [
+        ...(card.heat_treatment_required ? ['HEAT_TREATMENT'] : []),
+        ...(card.rusting_required ? ['RUSTING'] : []),
+        ...(card.cnc_required !== false ? ['CNC_QC'] : []),
+        ...(card.vmc_required !== false ? ['VMC_QC'] : []),
+        ...(card.coating_required ? ['COATING'] : []),
+      ];
+
+  const STAGE_LABELS = {
+    HEAT_TREATMENT: 'Heat Treatment',
+    RUSTING: 'Rusting',
+    CNC_QC: 'CNC Machining',
+    VMC_QC: 'VMC Machining',
+    COATING: 'Surface Coating',
+    ROUGHING: 'Roughing',
+    MILLING: 'Milling',
+    LASER_CUTTING: 'Laser Cutting',
+    WATERJET_CUTTING: 'Waterjet Cutting',
+    PROFILE_CUTTING: 'Profile Cutting',
+  };
+
+  const steps = seq.map((stage, idx) => ({
+    uid: `rc-${card.id}-step-${idx + 1}`,
+    step_no: idx + 1,
+    stage: String(stage).toUpperCase(),
+    label: `${STAGE_LABELS[String(stage).toUpperCase()] || stage}`,
+  }));
+
+  const process_flow = {
+    steps,
+    heat_treatment_required: Boolean(card.heat_treatment_required),
+    heat_treatment_mode: card.heat_treatment_mode || 'IN_HOUSE',
+    rusting_required: Boolean(card.rusting_required),
+    rusting_type: card.rusting_type || 'Anti-Rust Oil Dip',
+    rusting_mode: card.rusting_mode || 'IN_HOUSE',
+    cnc_required: card.cnc_required !== false,
+    vmc_required: card.vmc_required !== false,
+    coating_required: Boolean(card.coating_required),
+    coating_type: card.coating_type || 'None',
+    coating_mode: card.coating_mode || 'VENDOR',
+  };
+
+  const inquiry = await Inquiry.create({
+    inquiry_code: await generateInquiryCode(Inquiry),
+    customer_id: card.customer_id || null,
+    company_name: card.customer?.company_name || card.customer_name || null,
+    customer_name: card.customer?.contact_person || card.customer_name || null,
+    mobile: card.customer?.mobile || null,
+    email: card.customer?.email || null,
+    gst_number: card.customer?.gst_number || null,
+    address: card.customer?.address || null,
+    part_name: card.part_name,
+    part_number: card.part_number || null,
+    material_grade: card.material_grade || null,
+    quantity: Math.max(1, Number(card.quantity || 1)),
+    customer_po_no: card.customer_po_no || null,
+    status: 'Converted',
+    process_flow,
+    notes: card.remarks || null,
+    quote_type: 'SINGLE_PART',
+  });
+
+  await card.update({ inquiry_id: inquiry.id });
+  return { inquiry_id: inquiry.id, inquiry_code: inquiry.inquiry_code };
+}
+
 async function returnRawMaterialToVendor(id, payload, user) {
   const cardId = await sequelize.transaction(async (transaction) => {
     const card = await RouteCard.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
@@ -629,6 +716,92 @@ async function returnRawMaterialToVendor(id, payload, user) {
   });
 
   return getRouteCardById(cardId);
+}
+
+async function ensureCostSheetForRouteCard(id) {
+  const card = await RouteCard.findByPk(id, {
+    include: [{ model: Customer, as: 'customer', required: false }],
+  });
+  if (!card) {
+    const err = new Error('Route card not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (card.inquiry_id) {
+    return { inquiry_id: card.inquiry_id };
+  }
+  if (card.invoice_id) {
+    const err = new Error('GST Invoice is already created for this Job Card; Cost Sheet cannot be created.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const seq = Array.isArray(card.process_sequence) && card.process_sequence.length > 0
+    ? card.process_sequence
+    : [
+        ...(card.heat_treatment_required ? ['HEAT_TREATMENT'] : []),
+        ...(card.rusting_required ? ['RUSTING'] : []),
+        ...(card.cnc_required !== false ? ['CNC_QC'] : []),
+        ...(card.vmc_required !== false ? ['VMC_QC'] : []),
+        ...(card.coating_required ? ['COATING'] : []),
+      ];
+
+  const STAGE_LABELS = {
+    HEAT_TREATMENT: 'Heat Treatment',
+    RUSTING: 'Rusting',
+    CNC_QC: 'CNC Machining',
+    VMC_QC: 'VMC Machining',
+    COATING: 'Surface Coating',
+    ROUGHING: 'Roughing',
+    MILLING: 'Milling',
+    LASER_CUTTING: 'Laser Cutting',
+    WATERJET_CUTTING: 'Waterjet Cutting',
+    PROFILE_CUTTING: 'Profile Cutting',
+  };
+
+  const steps = seq.map((stage, idx) => ({
+    uid: `rc-${card.id}-step-${idx + 1}`,
+    step_no: idx + 1,
+    stage: String(stage).toUpperCase(),
+    label: `${STAGE_LABELS[String(stage).toUpperCase()] || stage}`,
+  }));
+
+  const process_flow = {
+    steps,
+    heat_treatment_required: Boolean(card.heat_treatment_required),
+    heat_treatment_mode: card.heat_treatment_mode || 'IN_HOUSE',
+    rusting_required: Boolean(card.rusting_required),
+    rusting_type: card.rusting_type || 'Anti-Rust Oil Dip',
+    rusting_mode: card.rusting_mode || 'IN_HOUSE',
+    cnc_required: card.cnc_required !== false,
+    vmc_required: card.vmc_required !== false,
+    coating_required: Boolean(card.coating_required),
+    coating_type: card.coating_type || 'None',
+    coating_mode: card.coating_mode || 'VENDOR',
+  };
+
+  const inquiry = await Inquiry.create({
+    inquiry_code: await generateInquiryCode(Inquiry),
+    customer_id: card.customer_id || null,
+    company_name: card.customer?.company_name || card.customer_name || null,
+    customer_name: card.customer?.contact_person || card.customer_name || null,
+    mobile: card.customer?.mobile || null,
+    email: card.customer?.email || null,
+    gst_number: card.customer?.gst_number || null,
+    address: card.customer?.address || null,
+    part_name: card.part_name,
+    part_number: card.part_number || null,
+    material_grade: card.material_grade || null,
+    quantity: Math.max(1, Number(card.quantity || 1)),
+    customer_po_no: card.customer_po_no || null,
+    status: 'Converted',
+    process_flow,
+    notes: card.remarks || null,
+    quote_type: 'SINGLE_PART',
+  });
+
+  await card.update({ inquiry_id: inquiry.id });
+  return { inquiry_id: inquiry.id, inquiry_code: inquiry.inquiry_code };
 }
 
 // ---------------------------------------------------------------------------
@@ -2961,6 +3134,92 @@ async function updateRmRate(id, payload = {}, user) {
   return getRouteCardById(cardId);
 }
 
+async function ensureCostSheetForRouteCard(id) {
+  const card = await RouteCard.findByPk(id, {
+    include: [{ model: Customer, as: 'customer', required: false }],
+  });
+  if (!card) {
+    const err = new Error('Route card not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (card.inquiry_id) {
+    return { inquiry_id: card.inquiry_id };
+  }
+  if (card.invoice_id) {
+    const err = new Error('GST Invoice is already created for this Job Card; Cost Sheet cannot be created.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const seq = Array.isArray(card.process_sequence) && card.process_sequence.length > 0
+    ? card.process_sequence
+    : [
+        ...(card.heat_treatment_required ? ['HEAT_TREATMENT'] : []),
+        ...(card.rusting_required ? ['RUSTING'] : []),
+        ...(card.cnc_required !== false ? ['CNC_QC'] : []),
+        ...(card.vmc_required !== false ? ['VMC_QC'] : []),
+        ...(card.coating_required ? ['COATING'] : []),
+      ];
+
+  const STAGE_LABELS = {
+    HEAT_TREATMENT: 'Heat Treatment',
+    RUSTING: 'Rusting',
+    CNC_QC: 'CNC Machining',
+    VMC_QC: 'VMC Machining',
+    COATING: 'Surface Coating',
+    ROUGHING: 'Roughing',
+    MILLING: 'Milling',
+    LASER_CUTTING: 'Laser Cutting',
+    WATERJET_CUTTING: 'Waterjet Cutting',
+    PROFILE_CUTTING: 'Profile Cutting',
+  };
+
+  const steps = seq.map((stage, idx) => ({
+    uid: `rc-${card.id}-step-${idx + 1}`,
+    step_no: idx + 1,
+    stage: String(stage).toUpperCase(),
+    label: `${STAGE_LABELS[String(stage).toUpperCase()] || stage}`,
+  }));
+
+  const process_flow = {
+    steps,
+    heat_treatment_required: Boolean(card.heat_treatment_required),
+    heat_treatment_mode: card.heat_treatment_mode || 'IN_HOUSE',
+    rusting_required: Boolean(card.rusting_required),
+    rusting_type: card.rusting_type || 'Anti-Rust Oil Dip',
+    rusting_mode: card.rusting_mode || 'IN_HOUSE',
+    cnc_required: card.cnc_required !== false,
+    vmc_required: card.vmc_required !== false,
+    coating_required: Boolean(card.coating_required),
+    coating_type: card.coating_type || 'None',
+    coating_mode: card.coating_mode || 'VENDOR',
+  };
+
+  const inquiry = await Inquiry.create({
+    inquiry_code: await generateInquiryCode(Inquiry),
+    customer_id: card.customer_id || null,
+    company_name: card.customer?.company_name || card.customer_name || null,
+    customer_name: card.customer?.contact_person || card.customer_name || null,
+    mobile: card.customer?.mobile || null,
+    email: card.customer?.email || null,
+    gst_number: card.customer?.gst_number || null,
+    address: card.customer?.address || null,
+    part_name: card.part_name,
+    part_number: card.part_number || null,
+    material_grade: card.material_grade || null,
+    quantity: Math.max(1, Number(card.quantity || 1)),
+    customer_po_no: card.customer_po_no || null,
+    status: 'Converted',
+    process_flow,
+    notes: card.remarks || null,
+    quote_type: 'SINGLE_PART',
+  });
+
+  await card.update({ inquiry_id: inquiry.id });
+  return { inquiry_id: inquiry.id, inquiry_code: inquiry.inquiry_code };
+}
+
 module.exports = {
   getWorkflowMeta,
   getSummary,
@@ -2970,6 +3229,7 @@ module.exports = {
   createRouteCard,
   deleteRouteCard,
   updateRmRate,
+  ensureCostSheetForRouteCard,
   addAttachment,
   deleteAttachment,
   issueRawMaterial,

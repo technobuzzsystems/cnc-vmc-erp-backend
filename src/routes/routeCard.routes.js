@@ -24,6 +24,7 @@ router.post('/', authorize('route_cards.create'), controller.createRouteCard);
 router.get('/:id', authorize('route_cards.view'), controller.getRouteCardById);
 router.delete('/:id', authorize('route_cards.edit'), controller.deleteRouteCard);
 router.patch('/:id/rm-rate', authorize('route_cards.edit', 'rm_inventory.manage'), controller.updateRmRate);
+router.post('/:id/ensure-cost-sheet', authorize('quotation.create', 'quotation.edit', 'route_cards.edit'), controller.ensureCostSheet);
 router.get('/:id/traceability', authorize('route_cards.view', 'reports.view'), controller.getTraceability);
 router.get('/:id/cost-comparison', authorize('route_cards.view', 'reports.view'), controller.getCostComparison);
 router.post(
