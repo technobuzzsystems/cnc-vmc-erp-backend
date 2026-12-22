@@ -508,6 +508,12 @@ async function issueRawMaterial(id, payload, user) {
       throw err;
     }
 
+    if (!payload.rm_stock_id && !String(payload.rm_heat_number || card.rm_heat_number || '').trim()) {
+      const err = new Error('Please select a Raw Material Heat Lot from RM Store before issuing.');
+      err.statusCode = 400;
+      throw err;
+    }
+
     const issuedQty = Number(payload.rm_issued_qty || card.quantity || 1);
     let heatNumber = payload.rm_heat_number || card.rm_heat_number;
     let batchNumber = payload.rm_batch_number || card.rm_batch_number;
