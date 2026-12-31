@@ -31,8 +31,8 @@ function validatePurchaseOrder(data, isUpdate = false) {
       }
 
       const price = parseFloat(item.current_purchase_price);
-      if (Number.isNaN(price) || price <= 0) {
-        errors.push(`Item at index ${index}: current purchase price must be greater than 0`);
+      if (Number.isNaN(price) || price < 0) {
+        errors.push(`Item at index ${index}: current purchase price cannot be negative`);
       }
     });
   }
