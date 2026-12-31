@@ -119,6 +119,9 @@ function isStageSkippedForCard(stageKey, routeCard = {}) {
   if (stageKey === 'VMC_QC') {
     return routeCard.vmc_required === false;
   }
+  if (stageKey === 'MARKING') {
+    return routeCard.marking_status === 'SKIPPED' || routeCard.marking_required === false;
+  }
   return false;
 }
 

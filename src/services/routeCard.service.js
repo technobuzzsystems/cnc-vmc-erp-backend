@@ -184,6 +184,29 @@ async function getSummary() {
   };
 }
 
+function attachProcessFlow(card) {
+  if (!card) return card;
+  const logs = Array.isArray(card.stageLogs) ? card.stageLogs : [];
+  let resolvedFlow = null;
+  for (const log of logs) {
+    if (log?.action === 'UPDATE_PROCESS_FLOW' && typeof log.notes === 'string' && log.notes.startsWith('[PROCESS_FLOW_DATA]')) {
+      try {
+        resolvedFlow = JSON.parse(log.notes.slice('[PROCESS_FLOW_DATA]'.length));
+        break;
+      } catch {
+        // ignore malformed JSON
+      }
+    }
+  }
+  if (!resolvedFlow && card.inquiry?.process_flow) {
+    resolvedFlow = card.inquiry.process_flow;
+  }
+  if (resolvedFlow) {
+    card.setDataValue('process_flow', resolvedFlow);
+  }
+  return card;
+}
+
 async function listRouteCards(filters = {}, user = null) {
   const where = {};
   if (filters.stage && STAGE_KEYS.includes(filters.stage)) {
@@ -222,13 +245,14 @@ async function listRouteCards(filters = {}, user = null) {
     ];
   }
 
-  return RouteCard.findAll({
+  const cards = await RouteCard.findAll({
     where,
     attributes: {
       exclude: ['marking_qr_data'],
     },
     include: [
       { model: Customer, as: 'customer', attributes: ['id', 'customer_code', 'name', 'company_name'], required: false },
+      { model: Inquiry, as: 'inquiry', attributes: ['id', 'inquiry_code', 'process_flow'], required: false },
       {
         model: RouteCardHeatTreatment,
         as: 'heatTreatments',
@@ -249,10 +273,20 @@ async function listRouteCards(filters = {}, user = null) {
         separate: true,
         order: [['id', 'ASC']],
       },
+      {
+        model: RouteCardStageLog,
+        as: 'stageLogs',
+        attributes: ['id', 'action', 'notes'],
+        where: { action: 'UPDATE_PROCESS_FLOW' },
+        separate: true,
+        order: [['id', 'DESC']],
+        required: false,
+      },
       { model: User, as: 'dispatchOperator', attributes: ['id', 'full_name', 'username'], required: false },
     ],
     order: [['id', 'DESC']],
   });
+  return cards.map((c) => attachProcessFlow(c));
 }
 
 async function getRouteCardById(id, transaction = null) {
@@ -294,7 +328,7 @@ async function getRouteCardById(id, transaction = null) {
     err.statusCode = 404;
     throw err;
   }
-  return card;
+  return attachProcessFlow(card);
 }
 
 async function createRouteCard(payload, user, externalTx = null) {
@@ -343,6 +377,15 @@ async function createRouteCard(payload, user, externalTx = null) {
         : payload.coating_type !== 'None';
     const cncRequired = payload.cnc_required !== false;
     const vmcRequired = payload.vmc_required !== false;
+    const hasFlowSteps = Array.isArray(payload.process_flow?.steps) && payload.process_flow.steps.length > 0;
+    const markingFlowStep = hasFlowSteps
+      ? payload.process_flow.steps.find((s) => String(s?.stage || '').toUpperCase() === 'MARKING')
+      : null;
+    const markingRequired = hasFlowSteps
+      ? Boolean(markingFlowStep)
+      : payload.marking_required !== undefined
+        ? Boolean(payload.marking_required)
+        : true;
     assertAtLeastOneMachine(cncRequired, vmcRequired);
 
     const card = await RouteCard.create(
@@ -388,8 +431,9 @@ async function createRouteCard(payload, user, externalTx = null) {
         vmc_required: vmcRequired,
         vmc_status: vmcRequired ? 'PENDING' : 'SKIPPED',
         process_sequence: parseProcessSequence(payload.process_sequence),
-        marking_type: payload.marking_type || 'Laser Marking',
+        marking_type: markingRequired ? (markingFlowStep?.sub_type || payload.marking_type || 'Laser Marking') : 'None',
         marking_text: payload.marking_text || `${payload.part_number || payload.part_name} / ${route_card_no}`,
+        marking_status: markingRequired ? 'PENDING' : 'SKIPPED',
         unit_price: Number(payload.unit_price || 0),
         quoted_total: Number(payload.quoted_total || 0),
         estimated_total_cost: Number(payload.estimated_total_cost || 0),
@@ -401,10 +445,24 @@ async function createRouteCard(payload, user, externalTx = null) {
       { transaction }
     );
 
-    const customSteps =
-      Array.isArray(payload.heat_treatment_steps) && payload.heat_treatment_steps.length === 5
-        ? payload.heat_treatment_steps
-        : HEAT_TREATMENT_SUBPROCESSES;
+    let customSteps = HEAT_TREATMENT_SUBPROCESSES;
+    if (Array.isArray(payload.heat_treatment_steps) && payload.heat_treatment_steps.length > 0) {
+      customSteps = payload.heat_treatment_steps;
+    } else if (Array.isArray(payload.process_flow?.steps)) {
+      const htFlowStep = payload.process_flow.steps.find((s) => String(s?.stage || '').toUpperCase() === 'HEAT_TREATMENT');
+      if (Array.isArray(htFlowStep?.ht_sub_steps) && htFlowStep.ht_sub_steps.some((sub) => String(sub?.name || '').trim())) {
+        customSteps = htFlowStep.ht_sub_steps
+          .filter((sub) => sub && String(sub.name || '').trim())
+          .map((sub, idx) => ({
+            step_order: idx + 1,
+            process_name: String(sub.name).trim(),
+            enabled: true,
+            mode: htFlowStep.mode || card.heat_treatment_mode || 'IN_HOUSE',
+            vendor_id: htFlowStep.vendor_id || card.heat_treatment_vendor_id || null,
+            target_hardness: sub.spec ? String(sub.spec).trim() : null,
+          }));
+      }
+    }
 
     await RouteCardHeatTreatment.bulkCreate(
       customSteps.map((step, idx) => ({
@@ -426,10 +484,48 @@ async function createRouteCard(payload, user, externalTx = null) {
       null,
       startStage,
       'ROUTE_CARD_CREATED',
-      `Created Route Card ${route_card_no} (PO: ${card.customer_po_no || 'Pending'}, Qty: ${qty} | HT: ${htRequired ? 'Yes' : 'No'}, Rusting: ${rustingRequired ? 'Yes' : 'No'}, CNC: ${cncRequired ? 'Yes' : 'No'}, VMC: ${vmcRequired ? 'Yes' : 'No'}, Coating: ${coatingRequired ? 'Yes' : 'No'})`,
+      `Created Route Card ${route_card_no} (PO: ${card.customer_po_no || 'Pending'}, Qty: ${qty} | HT: ${htRequired ? 'Yes' : 'No'}, Rusting: ${rustingRequired ? 'Yes' : 'No'}, CNC: ${cncRequired ? 'Yes' : 'No'}, VMC: ${vmcRequired ? 'Yes' : 'No'}, Coating: ${coatingRequired ? 'Yes' : 'No'}, Marking: ${markingRequired ? 'Yes' : 'No'})`,
       user,
       transaction
     );
+
+    if (Array.isArray(payload.process_flow?.steps) && payload.process_flow.steps.length > 0) {
+      const { normalizeProcessSteps, normalizeProcessSequence } = require('./inquiry.service');
+      const steps = normalizeProcessSteps(payload.process_flow.steps, payload);
+      if (steps.length > 0) {
+        const flowPayload = {
+          steps,
+          heat_treatment_required: htRequired,
+          heat_treatment_mode: card.heat_treatment_mode || 'IN_HOUSE',
+          heat_treatment_vendor_id: card.heat_treatment_vendor_id || null,
+          heat_treatment_department: card.heat_treatment_department || null,
+          rusting_required: rustingRequired,
+          rusting_type: card.rusting_type || 'Anti-Rust Oil Dip',
+          rusting_mode: card.rusting_mode || 'IN_HOUSE',
+          rusting_vendor_id: card.rusting_vendor_id || null,
+          rusting_department: card.rusting_department || null,
+          cnc_required: cncRequired,
+          vmc_required: vmcRequired,
+          coating_required: coatingRequired,
+          coating_type: card.coating_type || 'None',
+          coating_mode: card.coating_mode || 'VENDOR',
+          coating_vendor_id: card.coating_vendor_id || null,
+          coating_department: card.coating_department || null,
+          marking_required: markingRequired,
+          process_sequence: normalizeProcessSequence(steps.map((s) => s.stage)),
+          configured_at: new Date().toISOString(),
+        };
+        await logStage(
+          card.id,
+          startStage,
+          startStage,
+          'UPDATE_PROCESS_FLOW',
+          `[PROCESS_FLOW_DATA]${JSON.stringify(flowPayload)}`,
+          user,
+          transaction
+        );
+      }
+    }
 
     return card.id;
   };
@@ -1664,6 +1760,61 @@ async function performStageAction(id, payload, user) {
           updates.status = 'ACTIVE';
         }
         autoNotes = autoNotes || `Updated optional stages: ${changes.join(', ')}`;
+        // Keep existing process_flow snapshot synced when core optional toggles change
+        {
+          const latestFlowLog = await RouteCardStageLog.findOne({
+            where: { route_card_id: card.id, action: 'UPDATE_PROCESS_FLOW' },
+            order: [['id', 'DESC']],
+            transaction,
+          });
+          let existingFlow = null;
+          if (latestFlowLog?.notes?.startsWith('[PROCESS_FLOW_DATA]')) {
+            try {
+              existingFlow = JSON.parse(latestFlowLog.notes.slice('[PROCESS_FLOW_DATA]'.length));
+            } catch {
+              existingFlow = null;
+            }
+          }
+          if (!existingFlow && card.inquiry_id) {
+            const inq = await Inquiry.findByPk(card.inquiry_id, { attributes: ['id', 'process_flow'], transaction });
+            existingFlow = inq?.process_flow || null;
+          }
+          if (Array.isArray(existingFlow?.steps)) {
+            const { normalizeProcessSteps, normalizeProcessSequence } = require('./inquiry.service');
+            const stageFlags = {
+              HEAT_TREATMENT: updates.heat_treatment_required !== undefined ? updates.heat_treatment_required : card.heat_treatment_required !== false,
+              RUSTING: updates.rusting_required !== undefined ? updates.rusting_required : Boolean(card.rusting_required),
+              CNC_QC: updates.cnc_required !== undefined ? updates.cnc_required : card.cnc_required !== false,
+              VMC_QC: updates.vmc_required !== undefined ? updates.vmc_required : card.vmc_required !== false,
+              COATING: updates.coating_required !== undefined ? updates.coating_required : Boolean(card.coating_required),
+            };
+            const syncedSteps = existingFlow.steps.filter((s) => {
+              const st = String(s?.stage || '').toUpperCase();
+              return stageFlags[st] === undefined || stageFlags[st] === true;
+            });
+            for (const [stKey, enabled] of Object.entries(stageFlags)) {
+              if (enabled && !syncedSteps.some((s) => String(s?.stage || '').toUpperCase() === stKey)) {
+                syncedSteps.push({ stage: stKey });
+              }
+            }
+            const normalizedSynced = normalizeProcessSteps(syncedSteps, mergedCard);
+            const updatedFlow = {
+              ...existingFlow,
+              steps: normalizedSynced,
+              heat_treatment_required: stageFlags.HEAT_TREATMENT,
+              rusting_required: stageFlags.RUSTING,
+              cnc_required: stageFlags.CNC_QC,
+              vmc_required: stageFlags.VMC_QC,
+              coating_required: stageFlags.COATING,
+              process_sequence: normalizeProcessSequence(normalizedSynced.map((s) => s.stage)),
+              configured_at: new Date().toISOString(),
+            };
+            if (card.inquiry_id) {
+              await Inquiry.update({ process_flow: updatedFlow }, { where: { id: card.inquiry_id }, transaction });
+            }
+            await logStage(card.id, fromStage, toStage, 'UPDATE_PROCESS_FLOW', `[PROCESS_FLOW_DATA]${JSON.stringify(updatedFlow)}`, user, transaction);
+          }
+        }
         break;
       }
 
@@ -1693,6 +1844,58 @@ async function performStageAction(id, payload, user) {
         updates.process_sequence = sequence;
         const shown = sequence || ['HEAT_TREATMENT', 'RUSTING', 'CNC_QC', 'VMC_QC', 'COATING'];
         autoNotes = autoNotes || `Process order updated${isAdmin ? ' by Admin' : ''}: ${shown.join(' → ')}`;
+        // Keep existing process_flow step order synced when sequence is reordered
+        {
+          const latestFlowLog = await RouteCardStageLog.findOne({
+            where: { route_card_id: card.id, action: 'UPDATE_PROCESS_FLOW' },
+            order: [['id', 'DESC']],
+            transaction,
+          });
+          let existingFlow = null;
+          if (latestFlowLog?.notes?.startsWith('[PROCESS_FLOW_DATA]')) {
+            try {
+              existingFlow = JSON.parse(latestFlowLog.notes.slice('[PROCESS_FLOW_DATA]'.length));
+            } catch {
+              existingFlow = null;
+            }
+          }
+          if (!existingFlow && card.inquiry_id) {
+            const inq = await Inquiry.findByPk(card.inquiry_id, { attributes: ['id', 'process_flow'], transaction });
+            existingFlow = inq?.process_flow || null;
+          }
+          if (Array.isArray(existingFlow?.steps) && existingFlow.steps.length > 0) {
+            const coreKeys = ['HEAT_TREATMENT', 'RUSTING', 'CNC_QC', 'VMC_QC', 'COATING'];
+            const orderRank = (st) => {
+              const idx = shown.indexOf(String(st || '').toUpperCase());
+              return idx === -1 ? 999 : idx;
+            };
+            const firstCoreIndices = [];
+            const seenCore = new Set();
+            existingFlow.steps.forEach((s, idx) => {
+              const st = String(s?.stage || '').toUpperCase();
+              if (coreKeys.includes(st) && !seenCore.has(st)) {
+                seenCore.add(st);
+                firstCoreIndices.push({ idx, step: s });
+              }
+            });
+            const reorderedCores = firstCoreIndices.map((e) => e.step).sort((a, b) => orderRank(a.stage) - orderRank(b.stage));
+            const nextSteps = existingFlow.steps.slice();
+            firstCoreIndices.forEach((slot, i) => {
+              nextSteps[slot.idx] = reorderedCores[i];
+            });
+            const reindexed = nextSteps.map((s, idx) => ({ ...s, step_no: idx + 1 }));
+            const updatedFlow = {
+              ...existingFlow,
+              steps: reindexed,
+              process_sequence: shown,
+              configured_at: new Date().toISOString(),
+            };
+            if (card.inquiry_id) {
+              await Inquiry.update({ process_flow: updatedFlow }, { where: { id: card.inquiry_id }, transaction });
+            }
+            await logStage(card.id, fromStage, toStage, 'UPDATE_PROCESS_FLOW', `[PROCESS_FLOW_DATA]${JSON.stringify(updatedFlow)}`, user, transaction);
+          }
+        }
         break;
       }
 
@@ -1722,6 +1925,7 @@ async function performStageAction(id, payload, user) {
         const cncStep = firstOf('CNC_QC');
         const vmcStep = firstOf('VMC_QC');
         const coatStep = firstOf('COATING');
+        const markingStep = firstOf('MARKING');
         const seqArray = normalizeProcessSequence(steps.map((s) => s.stage));
 
         // Sync core stage flags & metadata safely (never wipe COMPLETED / IN_PROGRESS / OUT_SENT statuses)
@@ -1776,6 +1980,14 @@ async function performStageAction(id, payload, user) {
           updates.coating_type = 'None';
         }
 
+        if (markingStep) {
+          updates.marking_type = markingStep.sub_type || (card.marking_type && card.marking_type !== 'None' ? card.marking_type : 'Laser Marking');
+          if (card.marking_status === 'SKIPPED') updates.marking_status = 'PENDING';
+        } else if (card.marking_status === 'PENDING') {
+          updates.marking_status = 'SKIPPED';
+          updates.marking_type = 'None';
+        }
+
         updates.process_sequence = parseProcessSequence(seqArray);
 
         const flowPayload = {
@@ -1796,6 +2008,7 @@ async function performStageAction(id, payload, user) {
           coating_mode: updates.coating_mode || card.coating_mode || 'VENDOR',
           coating_vendor_id: coatStep?.vendor_id || null,
           coating_department: coatStep?.department || null,
+          marking_required: Boolean(markingStep),
           process_sequence: seqArray,
           configured_at: new Date().toISOString(),
           updated_by_admin: user?.full_name || user?.username || 'Admin',
@@ -1803,11 +2016,9 @@ async function performStageAction(id, payload, user) {
 
         if (card.inquiry_id) {
           await Inquiry.update({ process_flow: flowPayload }, { where: { id: card.inquiry_id }, transaction });
-          autoNotes = `Process flow updated by Admin: ${steps.map((s, idx) => `${idx + 1}. ${s.label}`).join(' → ')}`;
-        } else {
-          // Zero-migration persistence for standalone Job Cards
-          autoNotes = `[PROCESS_FLOW_DATA]${JSON.stringify(flowPayload)}`;
         }
+        // Always persist latest flow snapshot in stageLogs so attachProcessFlow never returns a stale log
+        autoNotes = `[PROCESS_FLOW_DATA]${JSON.stringify(flowPayload)}`;
 
         // If the current active stage was removed/disabled while still pending, advance to the next enabled stage
         const mergedCard = { ...card.get({ plain: true }), ...updates };
@@ -1816,7 +2027,8 @@ async function performStageAction(id, payload, user) {
           (card.current_stage === 'RUSTING' && !rustStep && card.rusting_status === 'PENDING') ||
           (card.current_stage === 'CNC_QC' && !cncStep && card.cnc_status === 'PENDING') ||
           (card.current_stage === 'VMC_QC' && !vmcStep && card.vmc_status === 'PENDING') ||
-          (card.current_stage === 'COATING' && !coatStep && card.coating_status === 'PENDING');
+          (card.current_stage === 'COATING' && !coatStep && card.coating_status === 'PENDING') ||
+          (card.current_stage === 'MARKING' && !markingStep && card.marking_status === 'PENDING');
         if (curStageRemoved) {
           toStage = getNextStage(card.current_stage, mergedCard) || 'FINAL_INSPECTION';
           updates.current_stage = toStage;
@@ -2111,6 +2323,22 @@ async function performStageAction(id, payload, user) {
         break;
       }
 
+      case 'SKIP_MARKING': {
+        if (!isAdminUser(user)) {
+          const err = new Error('Access denied: Only Admin can skip Part Marking.');
+          err.statusCode = 403;
+          throw err;
+        }
+        assertStageUnlocked(card, 'MARKING', 'Skip Marking');
+        updates.marking_status = 'SKIPPED';
+        updates.marking_type = 'None';
+        toStage = 'DISPATCH_BILLING';
+        updates.current_stage = toStage;
+        updates.status = 'ACTIVE';
+        autoNotes = autoNotes || 'Part Marking marked Not Required (Skipped) → DISPATCH_BILLING';
+        break;
+      }
+
       case 'ASSIGN_DISPATCH_OPERATOR': {
         if (!isAdminUser(user)) {
           const err = new Error('Access denied: Only Admin can assign a Dispatch Operator.');
@@ -2143,7 +2371,7 @@ async function performStageAction(id, payload, user) {
 
       case 'DISPATCH_AND_COMPLETE': {
         assertStageUnlocked(card, 'DISPATCH_BILLING', 'Dispatch & Complete');
-        if (card.marking_status !== 'COMPLETED') {
+        if (!['COMPLETED', 'SKIPPED'].includes(card.marking_status)) {
           const err = new Error('Stage-Gate Lock: Marking must be completed before Dispatch.');
           err.statusCode = 400;
           throw err;
@@ -2278,10 +2506,20 @@ async function getTraceability(id) {
   const card = await getRouteCardById(id);
   const plain = card.get({ plain: true });
 
+  const customStepStates = {};
+  for (const log of plain.stageLogs || []) {
+    if (log?.action === 'UPDATE_CUSTOM_STEP' && typeof log.notes === 'string') {
+      const m = log.notes.match(/^\[CUSTOM_STEP:([^:]+):(PENDING|IN_PROGRESS|DONE|PASSED)\]/);
+      if (m && !customStepStates[m[1]]) customStepStates[m[1]] = m[2];
+    }
+  }
+
   return {
     route_card_no: plain.route_card_no,
     status: plain.status,
     current_stage: plain.current_stage,
+    process_flow: plain.process_flow || plain.inquiry?.process_flow || null,
+    custom_step_states: customStepStates,
     part: {
       part_name: plain.part_name,
       part_number: plain.part_number,

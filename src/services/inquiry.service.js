@@ -216,6 +216,10 @@ async function create(data) {
     assertCustomerNotBlocked(matchedCustomer);
   }
 
+  const quotationFormat = String(data.quotation_format || 'DOMESTIC').toUpperCase() === 'EXPORT' ? 'EXPORT' : 'DOMESTIC';
+  const exportCountry = quotationFormat === 'EXPORT' && data.country ? String(data.country).trim() : null;
+  const hsnSac = data.hsn_sac ? String(data.hsn_sac).trim() : null;
+
   const inquiry = await Inquiry.create({
     inquiry_code: await generateInquiryCode(Inquiry),
     customer_id: matchedCustomer ? matchedCustomer.id : null,
@@ -234,6 +238,11 @@ async function create(data) {
     status: data.status || 'Draft',
     notes: data.notes?.trim() || null,
     quote_type: data.quote_type === 'ASSEMBLY' ? 'ASSEMBLY' : 'SINGLE_PART',
+    process_flow: {
+      quotation_format: quotationFormat,
+      ...(exportCountry ? { country: exportCountry } : {}),
+      ...(hsnSac ? { hsn_sac: hsnSac } : {}),
+    },
   });
 
   return getById(inquiry.id);
@@ -330,6 +339,7 @@ const ALLOWED_PROCESS_STAGES = [
   'LASER_CUTTING',
   'WATERJET_CUTTING',
   'PROFILE_CUTTING',
+  'MARKING',
   'CUSTOM',
 ];
 
@@ -344,6 +354,7 @@ const STAGE_DEFAULT_NAMES = {
   LASER_CUTTING: 'Laser Cutting',
   WATERJET_CUTTING: 'Waterjet Cutting',
   PROFILE_CUTTING: 'Profile Cutting',
+  MARKING: 'Marking',
   CUSTOM: 'Custom Process',
 };
 
@@ -370,7 +381,7 @@ function normalizeProcessSteps(rawSteps, payload = {}) {
           ? s.mode === 'IN_HOUSE'
             ? 'IN_HOUSE'
             : 'VENDOR'
-          : ['HEAT_TREATMENT', 'RUSTING', 'ROUGHING', 'MILLING', 'CUSTOM'].includes(stage)
+          : ['HEAT_TREATMENT', 'RUSTING', 'ROUGHING', 'MILLING', 'MARKING', 'CUSTOM'].includes(stage)
             ? s.mode === 'VENDOR'
               ? 'VENDOR'
               : 'IN_HOUSE'
@@ -380,9 +391,11 @@ function normalizeProcessSteps(rawSteps, payload = {}) {
           ? String(s.sub_type || 'Anti-Rust Oil Dip').trim()
           : stage === 'COATING'
             ? String(s.sub_type || 'Black Oxide').trim()
-            : stage === 'HEAT_TREATMENT' && s.sub_type
-              ? String(s.sub_type).trim()
-              : null;
+            : stage === 'MARKING'
+              ? String(s.sub_type || 'Laser Marking').trim()
+              : stage === 'HEAT_TREATMENT' && s.sub_type
+                ? String(s.sub_type).trim()
+                : null;
       const pricingBasis = ['HOURLY', 'AREA_MM', 'DIRECT'].includes(String(s.pricing_basis || '').toUpperCase())
         ? String(s.pricing_basis).toUpperCase()
         : 'DIRECT';
@@ -502,8 +515,25 @@ async function saveProcessFlow(id, payload = {}) {
   const vmcStep = firstOf('VMC_QC');
   const coatStep = firstOf('COATING');
 
+  const existingFormat =
+    String(payload.quotation_format || inquiry.process_flow?.quotation_format || 'DOMESTIC').toUpperCase() === 'EXPORT'
+      ? 'EXPORT'
+      : 'DOMESTIC';
+  const existingCountry =
+    existingFormat === 'EXPORT'
+      ? (payload.country !== undefined ? String(payload.country || '').trim() || null : inquiry.process_flow?.country || null)
+      : null;
+
+  const existingHsn =
+    payload.hsn_sac !== undefined
+      ? String(payload.hsn_sac || '').trim() || null
+      : inquiry.process_flow?.hsn_sac || null;
+
   const flow = {
     steps,
+    quotation_format: existingFormat,
+    ...(existingCountry ? { country: existingCountry } : {}),
+    ...(existingHsn ? { hsn_sac: existingHsn } : {}),
     heat_treatment_required: Boolean(htStep),
     heat_treatment_mode: htStep?.mode || 'IN_HOUSE',
     heat_treatment_vendor_id: htStep?.vendor_id || null,
@@ -1205,6 +1235,7 @@ async function convertQuoteToRouteCard(inquiryId, payload, user) {
         cnc_required: defaultCncReq,
         vmc_required: defaultVmcReq,
         process_sequence: payload.process_sequence || savedFlow.process_sequence,
+        process_flow: savedFlow,
         marking_type: payload.marking_type || 'Laser Marking',
         marking_text: payload.marking_text || null,
         unit_price: latestEst?.unit_price || 0,

@@ -9,7 +9,8 @@ function sendPdf(res, { filename, buffer }) {
 }
 
 exports.quotationPdf = asyncHandler(async (req, res) => {
-  const result = await pdfService.generateQuotationPdf(req.params.inquiryId);
+  const hsnOverride = req.query.hsn ? String(req.query.hsn).trim() : undefined;
+  const result = await pdfService.generateQuotationPdf(req.params.inquiryId, { hsnOverride });
   sendPdf(res, result);
 });
 
@@ -68,6 +69,7 @@ exports.pdirPdf = asyncHandler(async (req, res) => {
 });
 
 exports.orderConfirmationPdf = asyncHandler(async (req, res) => {
-  const result = await pdfService.generateOrderConfirmationPdf(req.params.id);
+  const hsnOverride = req.query.hsn ? String(req.query.hsn).trim() : undefined;
+  const result = await pdfService.generateOrderConfirmationPdf(req.params.id, { hsnOverride });
   sendPdf(res, result);
 });
