@@ -7,11 +7,11 @@ const billingService = require('./billing.service');
 
 function getCompanyBranding() {
   return {
-    name: process.env.COMPANY_NAME || 'CNC & VMC Precision Engineering Pvt. Ltd.',
-    address: process.env.COMPANY_ADDRESS || 'MIDC Industrial Area, Pune, Maharashtra',
-    gstin: process.env.COMPANY_GSTIN || '27AABCC1234D1Z5',
-    phone: process.env.COMPANY_PHONE || '+91 9876543210',
-    email: process.env.COMPANY_EMAIL || 'sales@cncvmcerp.com',
+    name: process.env.COMPANY_NAME || 'ULTRAMODE ENGINEERING',
+    address: process.env.COMPANY_ADDRESS || 'S No 134/1/2/2 Dalviwadi, Dhayari Near Nanded Phata, Pune-411041',
+    gstin: process.env.COMPANY_GSTIN || '27ADBPC6175G1ZQ',
+    phone: '',
+    email: process.env.COMPANY_EMAIL || 'sales@ultramode.in',
   };
 }
 
@@ -62,7 +62,7 @@ function drawHeader(doc, title, docNumber, docDate, opts = {}) {
     .text(displayName, textX, 39, { width: textW, lineBreak: false, ellipsis: true });
   doc.font('Helvetica').fontSize(7.5).fillColor('#cbd5e1')
     .text(brand.address, textX, 57, { width: textW, lineBreak: false, ellipsis: true })
-    .text(`GSTIN: ${brand.gstin}  |  Phone: ${brand.phone}`, textX, 69, { width: textW, lineBreak: false, ellipsis: true })
+    .text(`GSTIN: ${brand.gstin}`, textX, 69, { width: textW, lineBreak: false, ellipsis: true })
     .text(`Email: ${brand.email}`, textX, 81, { width: textW, lineBreak: false, ellipsis: true });
 
   // Right: Document Title, Number & Date (stacked cleanly with zero overlap)
@@ -585,9 +585,9 @@ async function generateRouteCardPdf(routeCardId) {
     doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(companyFontSize)
       .text(companyUpper, brandX, y + 6, { width: brandW, lineBreak: false, ellipsis: true });
     doc.fillColor(MUTED).font('Helvetica').fontSize(7.5)
-      .text(`Factory/Office: ${brand.address}`, brandX, y + 25, { width: brandW, ellipsis: true })
+      .text(`${brand.address}`, brandX, y + 25, { width: brandW, ellipsis: true })
       .text(`E-Mail: ${brand.email}  •  GSTIN: ${brand.gstin}`, brandX, y + 36, { width: brandW, ellipsis: true })
-      .text(`Phone: ${brand.phone}  •  State: Maharashtra, Code: 27`, brandX, y + 47, { width: brandW, ellipsis: true });
+      .text(`State: Maharashtra, Code: 27`, brandX, y + 47, { width: brandW, ellipsis: true });
 
     // Right Bordered Production Document Box
     const docDate = plain.created_at || plain.createdAt || new Date();
@@ -628,7 +628,7 @@ async function generateRouteCardPdf(routeCardId) {
 
     // Left: Customer Info
     const customerName = plain.customer?.company_name || plain.customer_name || 'Walk-in / Direct Customer';
-    const contactLine = [plain.customer?.contact_person, plain.customer?.mobile].filter(Boolean).join('  •  ') || '—';
+    const contactLine = plain.customer?.contact_person || '—';
     const addrLine = plain.customer?.address || '—';
     doc.fillColor(MUTED).font('Helvetica-Bold').fontSize(7)
       .text('CUSTOMER', L + 10, y + 8, { width: custSplitX - L - 20, lineBreak: false });
